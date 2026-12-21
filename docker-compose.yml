@@ -1,0 +1,52 @@
+services:
+  meridian-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: meridian-audience-platform
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - COHORT_MIN_SIZE=${COHORT_MIN_SIZE:-5}
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - PLATFORM_ADMIN_EMAIL=${PLATFORM_ADMIN_EMAIL:-}
+      - PLATFORM_ADMIN_PASSCODE=${PLATFORM_ADMIN_PASSCODE:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - DATABASE_URL=${DATABASE_URL:-}
+      - REDIS_URL=${REDIS_URL:-}
+    volumes:
+      - meridian_data:/app/data
+    restart: unless-stopped
+
+  postgres-postgis:
+    profiles: ["enterprise"]
+    image: postgis/postgis:16-3.4
+    container_name: meridian-postgres-postgis
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-meridian}
+      - POSTGRES_USER=${POSTGRES_USER:-meridian}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-change_me_in_production}
+    ports:
+      - "5432:5432"
+    volumes:
+      - meridian_pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    restart: unless-stopped
+
+  redis:
+    profiles: ["enterprise"]
+    image: redis:7-alpine
+    container_name: meridian-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - meridian_redis:/data
+    restart: unless-stopped
+
+volumes:
+  meridian_data:
+  meridian_pgdata:
+  meridian_redis:

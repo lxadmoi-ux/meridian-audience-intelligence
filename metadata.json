@@ -1,0 +1,8 @@
+{
+  "name": "Forma Brand Suite",
+  "description": "Multi-company brand identity studio, guided questionnaire workbook, interactive SVG logo creator, and executive brand book generator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
