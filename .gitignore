@@ -1,9 +1,9 @@
-node_modules/
-dist/
-data/
+/node_modules/
+/dist/
+/data/
 .env
 .env.local
-.aistudio/
+/.aistudio/
 *.log
 .DS_Store
-public/assets/aistudio/
+/public/assets/aistudio/
