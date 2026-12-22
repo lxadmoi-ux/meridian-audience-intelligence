@@ -23,7 +23,8 @@ import type {
   WebhookEndpoint,
   Workspace,
 } from './types.ts';
-import { GEO_ENTITIES, INTEREST_TAXONOMY } from './geoData.ts';
+import { buildDefaultOpenPaySettings } from './openpay.ts';
+import { GEO_ENTITIES, INTEREST_TAXONOMY, getChildGeoEntities } from './geoData.ts';
 import { sha256Hex } from './auth.ts';
 
 /**
@@ -67,11 +68,14 @@ const CITY_WEIGHTS: { cityId: string; weight: number }[] = [
   { cityId: 'city_lagos_ikeja', weight: 14 },
   { cityId: 'city_lagos_lekki', weight: 12 },
   { cityId: 'city_lagos_yaba', weight: 11 },
+  { cityId: 'city_lagos_surulere', weight: 6 },
+  { cityId: 'city_lagos_kosofe', weight: 4 },
   { cityId: 'city_delta_warri', weight: 8 },
   { cityId: 'city_delta_asaba', weight: 6 },
   { cityId: 'city_delta_ughelli', weight: 4 },
   { cityId: 'city_abuja_wuse', weight: 10 },
   { cityId: 'city_rivers_ph', weight: 7 },
+  { cityId: 'city_rivers_obio', weight: 3 },
   { cityId: 'city_kano_city', weight: 5 },
   { cityId: 'city_oyo_ibadan', weight: 5 },
   { cityId: 'city_ogun_abeokuta', weight: 4 },
@@ -108,8 +112,8 @@ export function buildSeedDatabase(): PlatformDatabase {
   const organizations: Organization[] = [
     {
       id: 'org_meridian_global',
-      name: 'Meridian Consumer Group',
-      slug: 'meridian-consumer',
+      name: 'Argxi Consumer Group',
+      slug: 'argxi-consumer',
       primaryRegion: 'Global (EMEA & Americas)',
       cohortMinSize: 5,
       createdAt: isoAgo(180),
@@ -178,6 +182,8 @@ export function buildSeedDatabase(): PlatformDatabase {
     const city = geoMap.get(cityId)!;
     const admin1 = geoMap.get(city.parentId!)!;
     const country = geoMap.get(admin1.parentId!)!;
+    const childLocalities = getChildGeoEntities(city.id).filter((g) => g.level === 'locality');
+    const pickedLocality = childLocalities.length ? pick(rng, childLocalities) : undefined;
     const workspaceId = isSecondOrg
       ? 'ws_solaris_launch'
       : country.id === 'ctry_ng' || country.id === 'ctry_gh'
@@ -287,6 +293,7 @@ export function buildSeedDatabase(): PlatformDatabase {
       countryId: country.id,
       admin1Id: admin1.id,
       cityId: city.id,
+      localityId: pickedLocality?.id,
       locationVerification:
         verificationStatus === 'fully_verified'
           ? 'carrier_verified'
@@ -509,10 +516,21 @@ export function buildSeedDatabase(): PlatformDatabase {
         requiredActions: ['registration', 'email_verify', 'referral'],
       },
       rewards: [
-        { id: 'rwd_4', tier: 'Grand Prize', rewardType: 'Cash', title: 'Top Ambassador Bonus', unitValueUsd: 750, quantity: 5 },
-        { id: 'rwd_5', tier: 'Instant Reward', rewardType: 'Digital Reward', title: 'Verified Referral Credit', unitValueUsd: 10, quantity: 250 },
+        { id: 'rwd_4', tier: 'Grand Prize', rewardType: 'Cash', title: 'Top Ambassador Bonus', unitValueUsd: 750, quantity: 5, payoutRail: 'fiat', payoutCurrency: 'USD', payoutAmount: 750 },
+        { id: 'rwd_5', tier: 'Instant Reward', rewardType: 'Digital Reward', title: 'Verified Referral Credit', unitValueUsd: 10, quantity: 250, payoutRail: 'fiat', payoutCurrency: 'USD', payoutAmount: 10 },
       ],
       budgetUsd: 9200,
+      payoutRail: 'fiat',
+      payoutCurrency: 'USD',
+      autoPayoutOnVerify: true,
+      autoSettleOnEnd: true,
+      poolFundingStatus: 'funded',
+      poolFundingRail: 'fiat',
+      poolFundingCurrency: 'USD',
+      poolFundedAmount: 6250,
+      poolRemainingAmount: 6250,
+      poolFundingProvider: 'escrow_seed',
+      poolFundedAt: isoAgo(30),
       startsAt: isoAgo(30),
       endsAt: isoAgo(-30),
       timezone: 'UTC',
@@ -995,7 +1013,7 @@ export function buildSeedDatabase(): PlatformDatabase {
 
   const integrations: IntegrationConnector[] = [
     { id: 'int_gemini', organizationId: 'org_meridian_global', providerKey: 'gemini', category: 'Analytics', displayName: 'Gemini Analytics Assistant', status: process.env.GEMINI_API_KEY ? 'connected' : 'unconfigured', endpointHint: 'Server-side @google/genai Interactions API', requiredEnvVar: 'GEMINI_API_KEY', lastSyncAt: process.env.GEMINI_API_KEY ? isoAgo(0.1) : null },
-    { id: 'int_worldatlas', organizationId: 'org_meridian_global', providerKey: 'world_atlas', category: 'Geospatial Data', displayName: 'Natural Earth 110m Boundaries + UN WPP Reference', status: 'connected', endpointHint: 'Bundled world-atlas TopoJSON & 2024 macro estimates', lastSyncAt: isoAgo(0) },
+    { id: 'int_worldatlas', organizationId: 'org_meridian_global', providerKey: 'geo_directory', category: 'Geospatial Data', displayName: 'Geographic Directory + UN WPP Reference', status: 'connected', endpointHint: 'Built-in 4-level hierarchy & 2024 macro estimates', lastSyncAt: isoAgo(0) },
     { id: 'int_resend', organizationId: 'org_meridian_global', providerKey: 'smtp_resend', category: 'Email', displayName: 'Transactional Email Provider (SMTP / Resend)', status: 'unconfigured', endpointHint: 'Requires server-side API key configuration', requiredEnvVar: 'EMAIL_API_KEY', lastSyncAt: null },
     { id: 'int_twilio', organizationId: 'org_meridian_global', providerKey: 'twilio_sms', category: 'SMS', displayName: 'SMS & OTP Verification (Twilio)', status: 'unconfigured', endpointHint: 'Requires SMS gateway credentials', requiredEnvVar: 'TWILIO_AUTH_TOKEN', lastSyncAt: null },
     { id: 'int_whatsapp', organizationId: 'org_meridian_global', providerKey: 'meta_wa', category: 'WhatsApp', displayName: 'WhatsApp Business Cloud API', status: 'unconfigured', endpointHint: 'Requires Meta Business token', requiredEnvVar: 'WHATSAPP_TOKEN', lastSyncAt: null },
@@ -1011,7 +1029,7 @@ export function buildSeedDatabase(): PlatformDatabase {
       id: 'wh_1',
       organizationId: 'org_meridian_global',
       name: 'Campaign Entry Audit Sink',
-      url: 'https://hooks.internal.example/meridian/events',
+      url: 'https://hooks.internal.example/argxi-audience/events',
       events: ['campaign.entry_created', 'trust.case_opened', 'audience.dsar_requested'],
       active: false,
       lastDeliveryStatus: 'idle',
@@ -1045,6 +1063,87 @@ export function buildSeedDatabase(): PlatformDatabase {
       bootstrappedAt: new Date(nowMs).toISOString(),
       updatedAt: new Date(nowMs).toISOString(),
     },
+    whitelabel: {
+      brandName: (process.env.PLATFORM_BRAND_NAME || 'Argxi Reserve').trim(),
+      tagline: 'Curated deals, verified drops & member rewards',
+      logoUrl: (process.env.PLATFORM_LOGO_URL || '').trim(),
+      faviconUrl: '',
+      supportEmail: (process.env.PLATFORM_SUPPORT_EMAIL || 'concierge@argxi.local').trim(),
+      legalCompanyName: 'Argxi Consumer Group',
+      footerText: 'Verified member drops, partner privileges, and transparent rewards.',
+      termsUrl: '',
+      privacyUrl: '',
+      themePreset: 'obsidian-gold',
+      fontFamily: 'lato',
+      primaryColor: (process.env.PLATFORM_PRIMARY_COLOR || '#111827').trim(),
+      accentColor: (process.env.PLATFORM_ACCENT_COLOR || '#B45309').trim(),
+      brandGradientFrom: '#D97706',
+      brandGradientTo: '#1E3A8A',
+      brandGradientDirection: 'diagonal',
+      brandShadowStrength: 65,
+      defaultTheme: 'light',
+      currencyCode: 'USD',
+      heroEyebrow: 'Private Member Releases',
+      heroHeadline: 'Curated deals and verified giveaways, reserved for members.',
+      heroSubheadline:
+        'Access limited hardware drops, partner privileges, and cash-value offers with one verified identity profile.',
+      heroCtaLabel: 'Claim Member Access',
+      featuredBannerEnabled: true,
+      featuredBannerText: 'New seasonal collection is open for verified members.',
+      featuredBannerCta: 'Explore Drops',
+      showPrizePools: true,
+      showEntryCounts: true,
+      showTruemoiBadge: false,
+      enableReferrals: true,
+      requireOnboardingAfterOAuth: true,
+      showHowItWorks: true,
+      showRecentWinners: true,
+      showTrustSection: true,
+      showFaqSection: true,
+      showLocationDiscovery: true,
+      showFeaturedCarousel: true,
+      showHotPoolsCarousel: true,
+      showWinnersCarousel: true,
+      carouselAutoplaySeconds: 6,
+      featuredCampaignIds: [],
+      hotCampaignIds: [],
+      freeParticipationDisclosure: '',
+      faqItems: [
+        {
+          id: 'faq_free',
+          question: 'How do I join a drop?',
+          answer: 'Open any live release, confirm you meet the eligibility criteria, and submit your entry with your member profile.',
+        },
+        {
+          id: 'faq_selection',
+          question: 'How are winners selected?',
+          answer: 'Eligible entries are evaluated against the published age, location, and account requirements for that release.',
+        },
+        {
+          id: 'faq_verification',
+          question: 'Why verify my account?',
+          answer: 'Verification unlocks higher-tier releases and streamlines prize fulfillment.',
+        },
+        {
+          id: 'faq_location',
+          question: 'How is my location used?',
+          answer: 'Your selected country, state, and city determine which regional offers are shown to you.',
+        },
+        {
+          id: 'faq_claim',
+          question: 'How do I claim a reward?',
+          answer: 'Selected members receive claim instructions inside their account dashboard and notifications.',
+        },
+      ],
+      socialLinks: {
+        website: '',
+        twitter: '',
+        instagram: '',
+      },
+      updatedAt: new Date(nowMs).toISOString(),
+    },
+    customGeoEntities: [],
+    customDemographics: {},
     organizations,
     workspaces,
     adminUsers: [], // First-run claim or PLATFORM_ADMIN_PASSCODE creates the first Super Admin
@@ -1068,6 +1167,8 @@ export function buildSeedDatabase(): PlatformDatabase {
     retentionPolicies,
     reportTemplates,
     auditLogs,
+    payoutConfig: buildDefaultOpenPaySettings(),
+    payouts: [],
     fraudRules: {
       autoFlagRiskScore: 55,
       velocityRegistrationsPerHour: 8,

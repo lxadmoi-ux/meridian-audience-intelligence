@@ -65,16 +65,25 @@ export interface GeoMetricRow {
   isoNumeric?: string;
   lon: number;
   lat: number;
+  isCustom?: boolean;
+  childCount?: number;
+  activeCampaignCount?: number;
   firstParty: {
     registeredUsers: number;
     verifiedUsers: number;
+    verificationRatePct?: number;
+    truemoiVerifiedUsers?: number;
     activeUsers: number;
     newUsersInPeriod: number;
     growthRatePct: number;
     avgEngagement: number;
     campaignParticipants: number;
+    entriesCount?: number;
+    winnersCount?: number;
     conversionRatePct: number;
     avgAcquisitionCostUsd: number;
+    avgRiskScore?: number;
+    riskFlaggedCount?: number;
     penetrationPctOfAddressable: number | null;
     suppressed: boolean;
   };
@@ -92,15 +101,28 @@ export interface GeoMetricRow {
   opportunityScore: number;
 }
 
-export type MapMetricKey =
-  | 'registeredUsers'
-  | 'verifiedUsers'
-  | 'growthRatePct'
-  | 'avgEngagement'
-  | 'campaignParticipants'
-  | 'conversionRatePct'
-  | 'opportunityScore'
-  | 'externalPopulation';
+export interface GeoGapSignal {
+  geoId: string;
+  name: string;
+  level: string;
+  localLevelLabel: string;
+  parentName: string | null;
+  reason: 'zero_active_campaigns' | 'high_headroom' | 'strong_conversion_low_reach';
+  headline: string;
+  detail: string;
+  opportunityScore: number;
+  addressablePopulation: number | null;
+  registeredUsers: number;
+  activeCampaignCount: number;
+  penetrationPct: number | null;
+}
+
+export interface GeoTrendPoint {
+  date: string;
+  registrations: number;
+  verified: number;
+  entries: number;
+}
 
 export interface OpportunityWeights {
   population: number;

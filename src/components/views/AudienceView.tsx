@@ -151,7 +151,7 @@ export const AudienceView: React.FC<AudienceViewProps> = ({ orgId, permissions }
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Unified Audience CDP</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-            {fmtNum(total)} records · Deterministic identity resolution (never by IP alone) with consent & DSAR governance.
+            {fmtNum(total)} records · Unified profiles with consent and data request tracking.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -363,10 +363,10 @@ export const AudienceView: React.FC<AudienceViewProps> = ({ orgId, permissions }
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={() => setShowDupes(false)}>
           <div className="w-full max-w-lg bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Deterministic Identity Deduplication</h2>
+              <h2 className="text-base font-semibold">Duplicate Profile Check</h2>
               <button type="button" onClick={() => setShowDupes(false)}><X className="w-4 h-4 text-slate-400" /></button>
             </div>
-            <p className="text-xs text-slate-500">Matches strictly on normalized email keys. IP addresses are never used to merge people.</p>
+            <p className="text-xs text-slate-500">Matches duplicate profiles by email address.</p>
             {duplicates.length === 0 ? (
               <div className="text-xs text-emerald-700 dark:text-emerald-400 py-4">No duplicate email clusters found.</div>
             ) : (

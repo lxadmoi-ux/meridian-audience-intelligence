@@ -10,8 +10,8 @@ import {
   GitBranch,
   Globe2,
   LayoutDashboard,
+  Layers,
   LogOut,
-  Map,
   Megaphone,
   Menu,
   Moon,
@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import type { NavSection, Organization, SafeAdminUser } from '../types/meridian';
+import { useWhitelabel } from '../utils/whitelabel';
 
 interface AppShellProps {
   activeSection: NavSection;
@@ -51,7 +52,7 @@ const NAV_GROUPS: {
     label: 'Intelligence',
     items: [
       { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard:read' },
-      { key: 'geo', label: 'Geographic Map', icon: Map, perm: 'geo:read' },
+      { key: 'geo', label: 'Geo Intelligence', icon: Layers, perm: 'geo:read' },
       { key: 'analytics', label: 'Analytics & AI', icon: BarChart3, perm: 'analytics:read' },
     ],
   },
@@ -98,6 +99,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   datasetLabel,
   children,
 }) => {
+  const { branding } = useWhitelabel();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -117,12 +119,24 @@ export const AppShell: React.FC<AppShellProps> = ({
     <div className="h-full flex flex-col bg-white dark:bg-[#0F172A] border-r border-slate-200 dark:border-slate-800">
       <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="w-7 h-7 rounded-lg bg-[#2563EB] flex items-center justify-center text-white shrink-0">
-            <Globe2 className="w-4 h-4" />
-          </div>
+          {branding.logoUrl ? (
+            <img
+              src={branding.logoUrl}
+              alt={branding.brandName}
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 rounded-lg object-contain shrink-0"
+            />
+          ) : (
+            <div
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0"
+              style={{ backgroundColor: branding.primaryColor }}
+            >
+              <Globe2 className="w-4 h-4" />
+            </div>
+          )}
           {(!collapsed || isMobile) && (
             <div className="truncate">
-              <div className="text-sm font-semibold tracking-tight leading-none">Meridian</div>
+              <div className="text-sm font-semibold tracking-tight leading-none truncate">{branding.brandName}</div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">Intelligence Suite</div>
             </div>
           )}
@@ -337,16 +351,6 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
           </div>
         </header>
-
-        {/* Explicit Dataset Provenance Notice */}
-        <div className="px-4 lg:px-6 py-2 bg-amber-50/70 dark:bg-amber-950/20 border-b border-amber-200/70 dark:border-amber-900/40 text-xs text-amber-800 dark:text-amber-300 flex flex-wrap items-center justify-between gap-2">
-          <span>
-            {datasetLabel} · First-party platform metrics are strictly separated from external population reference estimates.
-          </span>
-          <span className="text-[11px] text-amber-700 dark:text-amber-400 font-mono">
-            k-anonymity threshold active
-          </span>
-        </div>
 
         {/* Page Container */}
         <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">

@@ -294,7 +294,10 @@ export function generateReport(
 
 export function reportToCsv(report: GeneratedReport): string {
   const esc = (v: unknown) => {
-    const s = String(v ?? '');
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
     if (s.includes(',') || s.includes('"') || s.includes('\n')) {
       return `"${s.replace(/"/g, '""')}"`;
     }

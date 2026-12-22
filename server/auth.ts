@@ -93,10 +93,13 @@ const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 // In-memory revocation set for logout support
 const revokedJtis = new Set<string>();
 
+export type AccountType = 'admin' | 'member';
+
 export interface SessionPayload {
   sub: string;
   email: string;
-  role: AdminRole;
+  accountType: AccountType;
+  role: AdminRole | 'member';
   orgId: string | null;
   jti: string;
   exp: number;
@@ -124,7 +127,26 @@ export function signSessionToken(user: AdminUser): string {
   const payload: SessionPayload = {
     sub: user.id,
     email: user.email,
+    accountType: 'admin',
     role: user.role,
+    orgId: user.organizationId,
+    jti: crypto.randomUUID(),
+    exp: Date.now() + TOKEN_TTL_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function signMemberToken(user: { id: string; email: string; organizationId: string }): string {
+  const payload: SessionPayload = {
+    sub: user.id,
+    email: user.email,
+    accountType: 'member',
+    role: 'member',
     orgId: user.organizationId,
     jti: crypto.randomUUID(),
     exp: Date.now() + TOKEN_TTL_MS,
@@ -177,6 +199,11 @@ export interface AuthedRequest extends Request {
   adminUser?: AdminUser;
 }
 
+export interface MemberAuthedRequest extends Request {
+  session?: SessionPayload;
+  memberId?: string;
+}
+
 export function createAuthMiddleware(getAdminById: (id: string) => AdminUser | undefined) {
   return (req: AuthedRequest, res: Response, next: NextFunction): void => {
     const authHeader = req.headers.authorization;
@@ -190,6 +217,11 @@ export function createAuthMiddleware(getAdminById: (id: string) => AdminUser | u
       res.status(401).json({ error: 'Session expired or invalid' });
       return;
     }
+    // Strict RBAC boundary: member tokens can NEVER authenticate admin routes
+    if (payload.accountType !== 'admin' || payload.role === 'member') {
+      res.status(403).json({ error: 'Administrator privileges required' });
+      return;
+    }
     const user = getAdminById(payload.sub);
     if (!user || user.status !== 'active') {
       res.status(401).json({ error: 'Account unavailable' });
@@ -201,9 +233,32 @@ export function createAuthMiddleware(getAdminById: (id: string) => AdminUser | u
   };
 }
 
+export function createMemberAuthMiddleware(hasActiveMemberById: (id: string) => boolean) {
+  return (req: MemberAuthedRequest, res: Response, next: NextFunction): void => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Please sign in to your account' });
+      return;
+    }
+    const token = authHeader.slice(7).trim();
+    const payload = verifySessionToken(token);
+    if (!payload || payload.accountType !== 'member') {
+      res.status(401).json({ error: 'Member session expired or invalid' });
+      return;
+    }
+    if (!hasActiveMemberById(payload.sub)) {
+      res.status(401).json({ error: 'Account unavailable or deleted' });
+      return;
+    }
+    req.session = payload;
+    req.memberId = payload.sub;
+    next();
+  };
+}
+
 export function requirePermission(permission: Permission) {
   return (req: AuthedRequest, res: Response, next: NextFunction): void => {
-    if (!req.adminUser) {
+    if (!req.adminUser || !req.session || req.session.accountType !== 'admin') {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
@@ -233,8 +288,33 @@ export function resolveOrganizationId(
 
 export function generateApiKey(): { plaintext: string; prefix: string; hash: string } {
   const random = crypto.randomBytes(24).toString('base64url');
-  const plaintext = `mrd_${random}`;
+  const plaintext = `axg_${random}`;
   const prefix = plaintext.slice(0, 12);
   const hash = sha256Hex(plaintext);
   return { plaintext, prefix, hash };
 }
+
+/**
+ * Enforces strict tenant isolation for non-super_admin users.
+ */
+export function canAccessOrg(req: AuthedRequest, targetOrgId: string | null | undefined): boolean {
+  if (!req.adminUser) return false;
+  if (req.adminUser.role === 'super_admin') return true;
+  if (!targetOrgId) return false;
+  return req.adminUser.organizationId === targetOrgId;
+}
+
+/**
+ * Neutralizes CSV formula injection (CWE-1236) before RFC-4180 quoting.
+ */
+export function sanitizeCsvCell(value: unknown): string {
+  let s = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+

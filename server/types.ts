@@ -86,10 +86,11 @@ export interface GeographicEntity {
   level: GeoLevel;
   localLevelLabel: string; // Flexible national terminology: State, Province, LGA, District, City
   isoAlpha2?: string;
-  isoNumeric?: string; // Matches world-atlas countries-110m.json feature.id
+  isoNumeric?: string;
   name: string;
   lon: number;
   lat: number;
+  isCustom?: boolean;
 }
 
 /**
@@ -154,6 +155,7 @@ export interface AudienceUser {
   countryId: string;
   admin1Id: string;
   cityId: string;
+  localityId?: string;
   postalCode?: string;
   locationVerification: 'self_reported' | 'postal_checked' | 'carrier_verified';
   locationConfidence: number; // 0..1
@@ -180,6 +182,100 @@ export interface AudienceUser {
   provenanceSource: string;
   deviceHashTruncated?: string;
   profileHistory: { at: string; field: string; note: string }[];
+  // Self-service account & rich profile (optional for legacy/seed users)
+  passwordSalt?: string;
+  passwordHash?: string;
+  displayName?: string;
+  bio?: string;
+  occupation?: string;
+  goals?: string[];
+  referralCodeOwned?: string;
+  // Truemoi Identity OAuth & Verification link (@truemoi/sdk 0.0.26)
+  truemoiSub?: string;
+  truemoiVerificationStatus?:
+    | 'unverified'
+    | 'in_progress'
+    | 'in_review'
+    | 'verified'
+    | 'failed'
+    | 'resubmission_required'
+    | 'unavailable';
+  truemoiVerificationTier?: number;
+  truemoiEffectiveTier?: number;
+  truemoiRequiresReverification?: boolean;
+  truemoiInGracePeriod?: boolean;
+  truemoiGraceUntil?: string | null;
+  truemoiCountryVerified?: boolean;
+  truemoiVerifiedCountry?: string | null;
+  truemoiVerifiedCoords?: { latitude: number; longitude: number } | null;
+  truemoiVerifiedContacts?: { email?: boolean; phone?: boolean };
+  truemoiLastWebhookEvent?: string | null;
+  truemoiLastSyncedAt?: string;
+  onboardingCompletedAt?: string;
+  // Saved winner payout destination (fiat bank or crypto wallet)
+  payoutAccount?: MemberPayoutAccount;
+}
+
+export type PayoutRail = 'fiat' | 'crypto' | 'none';
+
+export interface MemberPayoutAccount {
+  preferredRail: 'fiat' | 'crypto';
+  // Fiat bank destination
+  fiatCurrency?: string;
+  bankCode?: string;
+  bankName?: string;
+  accountNumber?: string;
+  accountName?: string;
+  // Crypto wallet destination
+  cryptoAsset?: string;
+  cryptoNetwork?: string;
+  walletAddress?: string;
+  updatedAt: string;
+}
+
+export interface OpenPaySettings {
+  enabledRails: ('fiat' | 'crypto')[];
+  defaultRail: 'fiat' | 'crypto';
+  defaultFiatCurrency: string;
+  defaultCryptoAsset: string;
+  defaultCryptoNetwork: string;
+  allowedFiatCurrencies: string[];
+  allowedCryptoAssets: string[];
+  allowedCryptoNetworks: string[];
+  approvalThresholdUsd: number;
+  requireTruemoiForPayout: boolean;
+  autoScheduleHours: number;
+  merchantId: string;
+  appId: string;
+  updatedAt: string;
+}
+
+export interface PayoutLedgerEntry {
+  id: string;
+  organizationId: string;
+  campaignId: string;
+  campaignName: string;
+  winnerId: string;
+  userId: string;
+  recipientName: string;
+  rail: 'fiat' | 'crypto';
+  currency: string;
+  network?: string;
+  amount: number;
+  amountMinor: number;
+  amountUsdEstimate: number;
+  destinationSummary: string;
+  destinationKeyHash: string;
+  status: 'awaiting_destination' | 'awaiting_approval' | 'processing' | 'scheduled' | 'success' | 'failed' | 'cancelled';
+  openpayPayoutId: string | null;
+  openpayProvider: string | null;
+  idempotencyKey: string;
+  fxRateApplied?: number | null;
+  failureReason?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface UserEvent {
@@ -209,10 +305,12 @@ export type SegmentFieldKey =
   | 'countryId'
   | 'admin1Id'
   | 'cityId'
+  | 'localityId'
   | 'age'
   | 'genderVoluntary'
   | 'interest'
   | 'verificationStatus'
+  | 'truemoiVerificationStatus'
   | 'accountStatus'
   | 'registrationSource'
   | 'engagementScore'
@@ -220,7 +318,11 @@ export type SegmentFieldKey =
   | 'marketingConsent'
   | 'hasCampaignParticipation'
   | 'referralContribution'
-  | 'riskScore';
+  | 'riskScore'
+  | 'totalWins'
+  | 'daysSinceLastWin'
+  | 'accountAgeDays'
+  | 'hasPayoutAccount';
 
 export type SegmentOperator =
   | 'eq'
@@ -282,6 +384,10 @@ export interface CampaignReward {
   title: string;
   unitValueUsd: number;
   quantity: number;
+  payoutRail?: PayoutRail;
+  payoutCurrency?: string;
+  payoutNetwork?: string;
+  payoutAmount?: number;
 }
 
 export interface CampaignEligibilityRules {
@@ -294,6 +400,68 @@ export interface CampaignEligibilityRules {
   allowPreviousParticipants: boolean;
   dailyEntryLimit: number;
   requiredActions: ('registration' | 'email_verify' | 'phone_verify' | 'referral' | 'survey' | 'profile_complete')[];
+}
+
+export type PoolFundingStatus = 'not_required' | 'unfunded' | 'pending_funding' | 'funded' | 'exhausted';
+
+export type DrawAlgorithmMode =
+  | 'balanced_equity'
+  | 'zero_win_region'
+  | 'new_user_priority'
+  | 'win_drought'
+  | 'uniform';
+
+export interface CampaignDrawPolicy {
+  mode: DrawAlgorithmMode;
+  winnerCount: number;
+  regionGranularity: 'country' | 'admin1' | 'city';
+  zeroWinRegionBoost: number; // multiplier >= 1
+  newUserBoost: number; // multiplier >= 1
+  newUserWindowDays: number;
+  droughtBoost: number; // multiplier >= 1
+  droughtWindowDays: number;
+  winnerCooldownDays: number; // hard-exclude winners from past N days (0 = off)
+  maxWinsPerRegion?: number | null; // optional per-batch cap per region
+  guaranteeZeroWinRegions: boolean; // stratified first pass for zero-win regions
+}
+
+export interface DrawRunWinnerRecord {
+  winnerId: string;
+  userId: string;
+  winnerName: string;
+  winnerInitials: string;
+  regionId: string;
+  regionName: string;
+  rewardTitle: string;
+  drawOrder: number;
+  selectionWeight: number;
+  selectionReason: string;
+}
+
+export interface DrawRunRecord {
+  id: string;
+  campaignId: string;
+  organizationId: string;
+  executedAt: string;
+  actorLabel: string;
+  algorithmMode: DrawAlgorithmMode;
+  policySnapshot: CampaignDrawPolicy;
+  seedCommitment: string; // SHA-256 of serverSeed
+  serverSeed: string; // revealed post-draw for independent verification
+  publicEntropy: string; // SHA-256 digest of eligible entry IDs + timestamp
+  winnerCountRequested: number;
+  winnerCountSelected: number;
+  eligiblePoolSize: number;
+  excludedCooldownCount: number;
+  excludedRegionCapCount: number;
+  fairnessMetrics: {
+    zeroWinRegionWinners: number;
+    newUserWinners: number;
+    droughtWinners: number;
+    neverWonBeforeWinners: number;
+    distinctRegionsAwarded: number;
+  };
+  winners: DrawRunWinnerRecord[];
 }
 
 export interface Campaign {
@@ -311,6 +479,26 @@ export interface Campaign {
   eligibility: CampaignEligibilityRules;
   rewards: CampaignReward[];
   budgetUsd: number;
+  payoutRail?: PayoutRail;
+  payoutCurrency?: string;
+  payoutNetwork?: string;
+  autoPayoutOnVerify?: boolean;
+  // Pool funding & automatic settlement lifecycle
+  sponsorName?: string | null;
+  poolFundingStatus?: PoolFundingStatus;
+  poolFundingRail?: PayoutRail;
+  poolFundingCurrency?: string;
+  poolFundedAmount?: number;
+  poolRemainingAmount?: number;
+  poolFundingReference?: string | null;
+  poolFundingCheckoutUrl?: string | null;
+  poolFundingProvider?: string | null;
+  poolFundedAt?: string | null;
+  autoSettleOnEnd?: boolean;
+  settledAt?: string | null;
+  closeOnMaxEntries?: boolean;
+  closedReason?: 'manual' | 'time_ended' | 'capacity_reached' | 'settled' | null;
+  drawPolicy?: CampaignDrawPolicy;
   startsAt: string;
   endsAt: string;
   timezone: string;
@@ -342,6 +530,22 @@ export interface CampaignWinner {
   countryId: string;
   selectedAt: string;
   claimStatus: 'pending' | 'verified' | 'fulfilled';
+  payoutRail?: PayoutRail;
+  payoutAmount?: number;
+  payoutCurrency?: string;
+  payoutNetwork?: string;
+  payoutStatus?: 'not_required' | 'awaiting_destination' | 'awaiting_approval' | 'processing' | 'scheduled' | 'success' | 'failed' | 'cancelled';
+  openpayPayoutId?: string | null;
+  openpayProvider?: string | null;
+  payoutError?: string | null;
+  payoutInitiatedAt?: string | null;
+  payoutCompletedAt?: string | null;
+  idempotencyKey?: string | null;
+  drawBatchId?: string | null;
+  drawOrder?: number | null;
+  selectionWeight?: number | null;
+  selectionReason?: string | null;
+  regionName?: string | null;
 }
 
 export interface ReferralCode {
@@ -512,6 +716,65 @@ export interface FraudRuleThresholds {
   blockDisposableDomains: boolean;
 }
 
+export interface FaqItem {
+  id: string;
+  question: string;
+  answer: string;
+}
+
+export interface WhitelabelConfig {
+  brandName: string;
+  tagline: string;
+  logoUrl: string;
+  faviconUrl: string;
+  supportEmail: string;
+  legalCompanyName: string;
+  footerText: string;
+  termsUrl: string;
+  privacyUrl: string;
+  themePreset: 'obsidian-gold' | 'editorial-slate' | 'emerald-vault' | 'royal-cobalt';
+  fontFamily?: 'lato' | 'plus-jakarta' | 'manrope';
+  primaryColor: string;
+  accentColor: string;
+  brandGradientFrom?: string;
+  brandGradientTo?: string;
+  brandGradientDirection?: 'diagonal' | 'horizontal' | 'radial';
+  brandShadowStrength?: number;
+  defaultTheme: 'light' | 'dark';
+  currencyCode: 'USD' | 'EUR' | 'GBP' | 'NGN' | 'KES' | 'GHS';
+  heroEyebrow: string;
+  heroHeadline: string;
+  heroSubheadline: string;
+  heroCtaLabel: string;
+  featuredBannerEnabled: boolean;
+  featuredBannerText: string;
+  featuredBannerCta: string;
+  showPrizePools: boolean;
+  showEntryCounts: boolean;
+  showTruemoiBadge: boolean;
+  enableReferrals: boolean;
+  requireOnboardingAfterOAuth: boolean;
+  showHowItWorks: boolean;
+  showRecentWinners: boolean;
+  showTrustSection: boolean;
+  showFaqSection: boolean;
+  showLocationDiscovery: boolean;
+  showFeaturedCarousel: boolean;
+  showHotPoolsCarousel: boolean;
+  showWinnersCarousel: boolean;
+  carouselAutoplaySeconds: number;
+  featuredCampaignIds: string[];
+  hotCampaignIds: string[];
+  freeParticipationDisclosure: string;
+  faqItems: FaqItem[];
+  socialLinks: {
+    website: string;
+    twitter: string;
+    instagram: string;
+  };
+  updatedAt: string;
+}
+
 export interface PlatformDatabase {
   meta: {
     datasetLabel: string;
@@ -520,6 +783,11 @@ export interface PlatformDatabase {
     bootstrappedAt: string;
     updatedAt: string;
   };
+  whitelabel: WhitelabelConfig;
+  customGeoEntities?: GeographicEntity[];
+  customDemographics?: Record<string, ExternalDemographicEstimate>;
+  payoutConfig?: OpenPaySettings;
+  payouts?: PayoutLedgerEntry[];
   organizations: Organization[];
   workspaces: Workspace[];
   adminUsers: AdminUser[];
@@ -531,6 +799,7 @@ export interface PlatformDatabase {
   campaigns: Campaign[];
   entries: CampaignEntry[];
   winners: CampaignWinner[];
+  drawRuns?: DrawRunRecord[];
   referralCodes: ReferralCode[];
   referralEvents: ReferralEvent[];
   attributions: AcquisitionAttribution[];

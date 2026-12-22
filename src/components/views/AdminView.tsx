@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { KeyRound, Plus } from 'lucide-react';
+import { KeyRound, Plus, Send, Trash2, Webhook } from 'lucide-react';
 import { apiRequest } from '../../utils/meridianApi';
 import { statusColorClass } from '../../types/meridian';
+import { WhitelabelStudioPanel } from './WhitelabelStudioPanel';
+import { GeoDirectoryPanel } from './GeoDirectoryPanel';
+import { PayoutsSettingsPanel } from './PayoutsSettingsPanel';
 
 interface AdminViewProps {
   orgId: string;
@@ -10,12 +13,15 @@ interface AdminViewProps {
 
 export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
   const [data, setData] = useState<any | null>(null);
-  const [tab, setTab] = useState<'orgs' | 'team' | 'integrations' | 'api' | 'retention' | 'audit'>('integrations');
+  const [tab, setTab] = useState<'whitelabel' | 'payouts' | 'geo' | 'orgs' | 'team' | 'integrations' | 'api' | 'retention' | 'audit'>('whitelabel');
   const [newKeyName, setNewKeyName] = useState('');
   const [revealedKeyOnce, setRevealedKeyOnce] = useState<string | null>(null);
   const [newOrgName, setNewOrgName] = useState('');
   const [newOrgRegion, setNewOrgRegion] = useState('Global');
   const [teamForm, setTeamForm] = useState({ fullName: '', email: '', password: '', role: 'campaign_manager' });
+  const [webhookForm, setWebhookForm] = useState({ name: '', url: '', events: 'campaign.entry,user.verified' });
+  const [eventTest, setEventTest] = useState({ apiKey: '', userId: 'usr_test_01', eventType: 'session_active', channel: 'organic', geoId: 'city_lagos_ikeja' });
+  const [retentionDrafts, setRetentionDrafts] = useState<Record<string, { retentionDays: number; disposalAction: string }>>({});
   const [notice, setNotice] = useState<string | null>(null);
 
   const canWrite = permissions.includes('admin:write');
@@ -23,6 +29,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
   const load = async () => {
     const res = await apiRequest(`/api/admin/overview?orgId=${encodeURIComponent(orgId)}`);
     setData(res);
+    const map: Record<string, { retentionDays: number; disposalAction: string }> = {};
+    for (const r of res.retentionPolicies || []) {
+      map[r.id] = { retentionDays: r.retentionDays, disposalAction: r.disposalAction };
+    }
+    setRetentionDrafts(map);
   };
 
   useEffect(() => {
@@ -76,13 +87,88 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
     }
   };
 
+  const createWebhook = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const events = webhookForm.events.split(',').map((s) => s.trim()).filter(Boolean);
+      await apiRequest('/api/admin/webhooks', {
+        method: 'POST',
+        body: JSON.stringify({ name: webhookForm.name.trim(), url: webhookForm.url.trim(), events }),
+      });
+      setWebhookForm({ name: '', url: '', events: 'campaign.entry,user.verified' });
+      setNotice('HTTPS webhook registered.');
+      await load();
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  };
+
+  const toggleWebhook = async (id: string, active: boolean) => {
+    await apiRequest(`/api/admin/webhooks/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) });
+    await load();
+  };
+
+  const deleteWebhook = async (id: string) => {
+    await apiRequest(`/api/admin/webhooks/${id}`, { method: 'DELETE' });
+    setNotice('Webhook removed.');
+    await load();
+  };
+
+  const saveRetention = async (id: string) => {
+    const draft = retentionDrafts[id];
+    if (!draft) return;
+    try {
+      await apiRequest(`/api/admin/retention/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(draft),
+      });
+      setNotice('Retention policy updated and recorded in audit log.');
+      await load();
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  };
+
+  const sendTestEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!eventTest.apiKey.trim()) {
+      setNotice('Paste a valid X-API-Key (axg_…) to send a live test event.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/v1/events', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-Key': eventTest.apiKey.trim(),
+        },
+        body: JSON.stringify({
+          userId: eventTest.userId,
+          eventType: eventTest.eventType,
+          channel: eventTest.channel,
+          geoId: eventTest.geoId,
+          properties: { source: 'admin_test_sender' },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || `Ingestion failed (${res.status})`);
+      setNotice(`Event accepted (${json.eventId}).`);
+      await load();
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  };
+
   if (!data) return <div className="h-64 rounded-xl bg-slate-200/60 dark:bg-slate-800/50 animate-pulse" />;
 
   const tabs: { key: typeof tab; label: string }[] = [
-    { key: 'integrations', label: 'Integrations' },
+    { key: 'whitelabel', label: 'Whitelabel & Brand' },
+    { key: 'payouts', label: 'Payouts & OpenPay' },
+    { key: 'geo', label: 'Geo Directory' },
+    { key: 'integrations', label: 'Integrations & Webhooks' },
     { key: 'api', label: 'API Keys & Ingestion' },
     { key: 'orgs', label: 'Organizations' },
-    { key: 'team', label: 'Team & RBAC' },
+    { key: 'team', label: 'Team & Roles' },
     { key: 'retention', label: 'Data Retention' },
     { key: 'audit', label: 'Audit Log' },
   ];
@@ -92,7 +178,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Governance & Administration</h1>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Multi-organization isolation, role-based access control, connector health, SHA-256 hashed API keys, retention policies, and immutable audit logs.
+          Organizations, team permissions, integrations, webhooks, API keys, retention policies, and activity history.
         </p>
       </div>
 
@@ -119,28 +205,107 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
         ))}
       </div>
 
+      {tab === 'whitelabel' && (
+        <WhitelabelStudioPanel canWrite={canWrite} onNotice={setNotice} />
+      )}
+
+      {tab === 'payouts' && (
+        <PayoutsSettingsPanel orgId={orgId} canWrite={canWrite} onNotice={setNotice} />
+      )}
+
+      {tab === 'geo' && (
+        <GeoDirectoryPanel canWrite={canWrite} onNotice={setNotice} />
+      )}
+
       {tab === 'integrations' && (
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500 border-b border-slate-200 dark:border-slate-800">
-              <tr>
-                <th className="py-2.5 px-4 font-medium">Connector</th>
-                <th className="py-2.5 px-3 font-medium">Category</th>
-                <th className="py-2.5 px-3 font-medium">Status</th>
-                <th className="py-2.5 px-4 font-medium">Configuration Note</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-              {data.integrations.map((intg: any) => (
-                <tr key={intg.id}>
-                  <td className="py-2.5 px-4 font-medium">{intg.displayName}</td>
-                  <td className="py-2.5 px-3 text-slate-500">{intg.category}</td>
-                  <td className={`py-2.5 px-3 capitalize font-medium ${statusColorClass(intg.status)}`}>{intg.status}</td>
-                  <td className="py-2.5 px-4 text-slate-500">{intg.endpointHint}</td>
+        <div className="space-y-5">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                <tr>
+                  <th className="py-2.5 px-4 font-medium">Connector</th>
+                  <th className="py-2.5 px-3 font-medium">Category</th>
+                  <th className="py-2.5 px-3 font-medium">Status</th>
+                  <th className="py-2.5 px-4 font-medium">Configuration Note</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                {data.integrations.map((intg: any) => (
+                  <tr key={intg.id}>
+                    <td className="py-2.5 px-4 font-medium">{intg.displayName}</td>
+                    <td className="py-2.5 px-3 text-slate-500">{intg.category}</td>
+                    <td className={`py-2.5 px-3 capitalize font-medium ${statusColorClass(intg.status)}`}>{intg.status}</td>
+                    <td className="py-2.5 px-4 text-slate-500">{intg.endpointHint}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* HTTPS Webhooks CRUD */}
+          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex items-center gap-2">
+              <Webhook className="w-4 h-4 text-[#2563EB] dark:text-blue-400" />
+              <h2 className="text-sm font-semibold">Outbound HTTPS Webhooks</h2>
+            </div>
+
+            {canWrite && (
+              <form onSubmit={createWebhook} className="grid grid-cols-1 md:grid-cols-4 gap-2 text-xs">
+                <input required placeholder="Webhook name" value={webhookForm.name} onChange={(e) => setWebhookForm({ ...webhookForm, name: e.target.value })} className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120]" />
+                <input required type="url" placeholder="https://example.com/hook" value={webhookForm.url} onChange={(e) => setWebhookForm({ ...webhookForm, url: e.target.value })} className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120]" />
+                <input required placeholder="Events (comma separated)" value={webhookForm.events} onChange={(e) => setWebhookForm({ ...webhookForm, events: e.target.value })} className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120]" />
+                <button type="submit" className="h-9 rounded-lg bg-[#2563EB] text-white font-medium">Register Webhook</button>
+              </form>
+            )}
+
+            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2 px-3 font-medium">Name</th>
+                    <th className="py-2 px-3 font-medium">Endpoint</th>
+                    <th className="py-2 px-3 font-medium">Events</th>
+                    <th className="py-2 px-3 font-medium text-right">Controls</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {(data.webhooks || []).length === 0 ? (
+                    <tr><td colSpan={4} className="p-4 text-slate-500">No webhooks configured yet.</td></tr>
+                  ) : (
+                    data.webhooks.map((wh: any) => (
+                      <tr key={wh.id}>
+                        <td className="py-2 px-3 font-medium">{wh.name}</td>
+                        <td className="py-2 px-3 font-mono text-[11px] text-slate-500 truncate max-w-[220px]">{wh.url}</td>
+                        <td className="py-2 px-3 text-slate-500">{(wh.events || []).join(', ')}</td>
+                        <td className="py-2 px-3 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            {canWrite && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleWebhook(wh.id, !wh.active)}
+                                  className={`px-2 py-0.5 rounded border text-[11px] ${
+                                    wh.active
+                                      ? 'border-emerald-300 text-emerald-700 dark:border-emerald-800 dark:text-emerald-400'
+                                      : 'border-slate-300 text-slate-500 dark:border-slate-700'
+                                  }`}
+                                >
+                                  {wh.active ? 'Active' : 'Paused'}
+                                </button>
+                                <button type="button" onClick={() => deleteWebhook(wh.id)} className="text-slate-400 hover:text-red-600" title="Delete webhook">
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
@@ -148,7 +313,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
         <div className="space-y-4">
           {revealedKeyOnce && (
             <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-xs space-y-1">
-              <div className="font-semibold text-amber-800 dark:text-amber-300">Copy this API key now — it is stored only as a SHA-256 hash and will not be shown again:</div>
+              <div className="font-semibold text-amber-800 dark:text-amber-300">Copy this API key now — it will not be shown again:</div>
               <code className="block p-2 rounded bg-white dark:bg-[#0B1120] border border-amber-200 dark:border-amber-900 font-mono select-all">{revealedKeyOnce}</code>
             </div>
           )}
@@ -179,7 +344,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 tabular-nums">
                 {data.apiKeys.length === 0 ? (
-                  <tr><td colSpan={5} className="p-4 text-slate-500">No API keys minted yet. POST events to <code className="font-mono">/api/v1/events</code> with <code className="font-mono">X-API-Key</code>.</td></tr>
+                  <tr><td colSpan={5} className="p-4 text-slate-500">No API keys created yet.</td></tr>
                 ) : (
                   data.apiKeys.map((k: any) => (
                     <tr key={k.id}>
@@ -202,6 +367,43 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
               </tbody>
             </table>
           </div>
+
+          {/* Live /api/v1/events Ingestion Test Sender */}
+          <form onSubmit={sendTestEvent} className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3 text-xs">
+            <div className="flex items-center gap-2 font-semibold text-sm">
+              <Send className="w-4 h-4 text-[#2563EB] dark:text-blue-400" />
+              <span>Live Event Ingestion Tester (<code className="font-mono text-xs">/api/v1/events</code>)</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
+              <input
+                type="password"
+                placeholder="Paste X-API-Key (axg_…)"
+                value={eventTest.apiKey}
+                onChange={(e) => setEventTest({ ...eventTest, apiKey: e.target.value })}
+                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120] md:col-span-2"
+              />
+              <input
+                placeholder="User ID"
+                value={eventTest.userId}
+                onChange={(e) => setEventTest({ ...eventTest, userId: e.target.value })}
+                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120]"
+              />
+              <select
+                value={eventTest.eventType}
+                onChange={(e) => setEventTest({ ...eventTest, eventType: e.target.value })}
+                className="h-9 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1120]"
+              >
+                <option value="session_active">session_active</option>
+                <option value="campaign_view">campaign_view</option>
+                <option value="campaign_entry">campaign_entry</option>
+                <option value="referral_click">referral_click</option>
+                <option value="survey_completed">survey_completed</option>
+              </select>
+              <button type="submit" className="h-9 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-medium">
+                Send Test Event
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -218,7 +420,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
             {data.organizations.map((org: any) => (
               <div key={org.id} className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 text-xs space-y-1">
                 <div className="text-sm font-semibold">{org.name}</div>
-                <div className="text-slate-500">Region: {org.primaryRegion} · Cohort Privacy Threshold k={org.cohortMinSize}</div>
+                <div className="text-slate-500">Region: {org.primaryRegion}</div>
                 <div className="text-[11px] font-mono text-slate-400">{org.id}</div>
               </div>
             ))}
@@ -273,20 +475,62 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
             <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500 border-b border-slate-200 dark:border-slate-800">
               <tr>
                 <th className="py-2.5 px-4 font-medium">Data Category</th>
-                <th className="py-2.5 px-3 font-medium text-right">Retention</th>
+                <th className="py-2.5 px-3 font-medium text-right">Retention Days</th>
                 <th className="py-2.5 px-3 font-medium">Disposal Action</th>
-                <th className="py-2.5 px-4 font-medium">Policy Reference</th>
+                <th className="py-2.5 px-3 font-medium">Policy Reference</th>
+                {canWrite && <th className="py-2.5 px-4 font-medium text-right">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 tabular-nums">
-              {data.retentionPolicies.map((r: any) => (
-                <tr key={r.id}>
-                  <td className="py-2.5 px-4 font-medium">{r.dataCategory}</td>
-                  <td className="py-2.5 px-3 text-right">{r.retentionDays} days</td>
-                  <td className="py-2.5 px-3 capitalize">{r.disposalAction}</td>
-                  <td className="py-2.5 px-4 text-slate-500">{r.legalReference}</td>
-                </tr>
-              ))}
+              {data.retentionPolicies.map((r: any) => {
+                const draft = retentionDrafts[r.id] || { retentionDays: r.retentionDays, disposalAction: r.disposalAction };
+                return (
+                  <tr key={r.id}>
+                    <td className="py-2.5 px-4 font-medium">{r.dataCategory}</td>
+                    <td className="py-2.5 px-3 text-right">
+                      {canWrite ? (
+                        <input
+                          type="number"
+                          min={7}
+                          max={3650}
+                          value={draft.retentionDays}
+                          onChange={(e) => setRetentionDrafts((p) => ({ ...p, [r.id]: { ...draft, retentionDays: Number(e.target.value) } }))}
+                          className="h-7 w-20 px-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-right tabular-nums"
+                        />
+                      ) : (
+                        `${r.retentionDays} days`
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      {canWrite ? (
+                        <select
+                          value={draft.disposalAction}
+                          onChange={(e) => setRetentionDrafts((p) => ({ ...p, [r.id]: { ...draft, disposalAction: e.target.value } }))}
+                          className="h-7 px-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B1120] capitalize"
+                        >
+                          <option value="anonymize">Anonymize</option>
+                          <option value="delete">Delete</option>
+                          <option value="archive">Archive</option>
+                        </select>
+                      ) : (
+                        <span className="capitalize">{r.disposalAction}</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-500">{r.legalReference}</td>
+                    {canWrite && (
+                      <td className="py-2.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => saveRetention(r.id)}
+                          className="h-7 px-2.5 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium"
+                        >
+                          Save
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

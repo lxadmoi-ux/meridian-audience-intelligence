@@ -10,10 +10,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, MapPin, ShieldAlert, TrendingUp } from 'lucide-react';
+import { ArrowRight, ShieldAlert, TrendingUp } from 'lucide-react';
 import { apiRequest } from '../../utils/meridianApi';
-import { GeoWorldMap } from '../GeoWorldMap';
-import type { GeoMetricRow, MapMetricKey, NavSection } from '../../types/meridian';
+import type { GeoMetricRow, NavSection } from '../../types/meridian';
 import { fmtCompact, fmtNum, fmtUsd, statusColorClass } from '../../types/meridian';
 
 interface DashboardViewProps {
@@ -33,7 +32,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const [data, setData] = useState<any | null>(null);
   const [geoRows, setGeoRows] = useState<GeoMetricRow[]>([]);
-  const [mapMetric, setMapMetric] = useState<MapMetricKey>('registeredUsers');
   const [selectedGeo, setSelectedGeo] = useState<GeoMetricRow | null>(null);
   const [geoDetail, setGeoDetail] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
@@ -127,7 +125,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onClick={() => onNavigate('geo')}
             className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
           >
-            Open Map Studio
+            Open Geo Intelligence
           </button>
           <button
             type="button"
@@ -159,18 +157,60 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         ))}
       </section>
 
-      {/* Primary Map + Contextual Geo Intelligence Panel */}
+      {/* Regional Analytics Chart + Contextual Geo Intelligence Panel */}
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <div className="xl:col-span-8">
-          <GeoWorldMap
-            rows={geoRows}
-            selectedGeoId={selectedGeo?.geoId ?? null}
-            metric={mapMetric}
-            onMetricChange={setMapMetric}
-            onSelectGeo={setSelectedGeo}
-            darkMode={darkMode}
-            height={400}
-          />
+        <div className="xl:col-span-8 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold">Regional Audience Reach &amp; Opportunity</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                First-party registered vs verified members by country. Select a market to inspect sub-national states and LGAs.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {geoRows.slice(0, 6).map((row) => (
+                <button
+                  key={row.geoId}
+                  type="button"
+                  onClick={() => setSelectedGeo(row)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                    selectedGeo?.geoId === row.geoId
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {row.isoAlpha2 || row.name.slice(0, 3)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="h-[340px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={geoRows.slice(0, 10).map((r) => ({
+                  name: r.name,
+                  Registered: r.firstParty.registeredUsers,
+                  Verified: r.firstParty.verifiedUsers,
+                }))}
+                layout="vertical"
+                margin={{ top: 4, right: 20, left: 8, bottom: 4 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke={gridColor} horizontal={false} />
+                <XAxis type="number" tick={{ fill: axisColor, fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis type="category" dataKey="name" width={110} tick={{ fill: axisColor, fontSize: 11 }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: darkMode ? '#0F172A' : '#FFFFFF',
+                    borderColor: darkMode ? '#334155' : '#E2E8F0',
+                    borderRadius: 8,
+                    fontSize: 12,
+                  }}
+                />
+                <Bar dataKey="Registered" fill="#2563EB" radius={[0, 4, 4, 0]} />
+                <Bar dataKey="Verified" fill="#16A34A" radius={[0, 4, 4, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         </div>
 
         <div className="xl:col-span-4 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between">
@@ -178,9 +218,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                    <MapPin className="w-3.5 h-3.5" />
-                    <span>{selectedGeo.localLevelLabel} Intelligence</span>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    {selectedGeo.localLevelLabel} Intelligence
                   </div>
                   <h2 className="text-lg font-semibold mt-0.5">{selectedGeo.name}</h2>
                 </div>
@@ -268,7 +307,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="text-sm text-slate-500">Select a highlighted country on the map to inspect first-party vs external data.</div>
+            <div className="text-sm text-slate-500">Select a country to inspect reach, verification, and sub-national performance.</div>
           )}
 
           <button

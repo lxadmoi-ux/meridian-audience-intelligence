@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AppShell } from './components/AppShell';
 import { AuthGate } from './components/AuthGate';
 import { PublicCampaignPage } from './components/PublicCampaignPage';
+import { UserPortal } from './components/UserPortal';
 import { DashboardView } from './components/views/DashboardView';
 import { GeoIntelligenceView } from './components/views/GeoIntelligenceView';
 import { AudienceView } from './components/views/AudienceView';
@@ -14,26 +15,54 @@ import { TrustView } from './components/views/TrustView';
 import { ReportsView } from './components/views/ReportsView';
 import { AdminView } from './components/views/AdminView';
 import { apiRequest, setAuthToken, setUnauthorizedHandler } from './utils/meridianApi';
+import { WhitelabelProvider } from './utils/whitelabel';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import type { NavSection, Organization, SafeAdminUser, SessionBundle } from './types/meridian';
 
 export default function App() {
-  // Check if current URL is a public campaign landing page (/c/:slug)
-  const publicCampaignMatch = window.location.pathname.match(/^\/c\/([^/]+)/);
-  if (publicCampaignMatch) {
-    return <PublicCampaignPage slug={decodeURIComponent(publicCampaignMatch[1])} />;
-  }
-
-  return <MeridianAdminApp />;
-}
-
-function MeridianAdminApp() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('meridian_theme') === 'dark';
+      const saved = localStorage.getItem('argxi_audience_theme') ?? localStorage.getItem('meridian_theme');
+      return saved === 'dark';
     } catch {
       return false;
     }
   });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) root.classList.add('dark');
+    else root.classList.remove('dark');
+    try {
+      localStorage.setItem('argxi_audience_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore storage failure
+    }
+  }, [darkMode]);
+
+  const path = window.location.pathname;
+  const publicCampaignMatch = path.match(/^\/c\/([^/]+)/);
+
+  return (
+    <WhitelabelProvider>
+      {publicCampaignMatch ? (
+        <PublicCampaignPage slug={decodeURIComponent(publicCampaignMatch[1])} />
+      ) : /^\/admin(\/|$)/.test(path) ? (
+        <ArgxiAudienceApp darkMode={darkMode} onToggleDark={() => setDarkMode((d) => !d)} />
+      ) : (
+        <UserPortal darkMode={darkMode} onToggleDark={() => setDarkMode((d) => !d)} />
+      )}
+      <OfflineIndicator />
+    </WhitelabelProvider>
+  );
+}
+
+interface ArgxiAudienceAppProps {
+  darkMode: boolean;
+  onToggleDark: () => void;
+}
+
+function ArgxiAudienceApp({ darkMode, onToggleDark }: ArgxiAudienceAppProps) {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [requiresBootstrap, setRequiresBootstrap] = useState(false);
   const [user, setUser] = useState<SafeAdminUser | null>(null);
@@ -49,18 +78,14 @@ function MeridianAdminApp() {
     budgetUsd: number;
     durationDays: number;
     targetGeoIds: string[];
+    payoutRail?: 'fiat' | 'crypto' | 'none';
+    payoutCurrency?: string;
+    payoutNetwork?: string;
   } | null>(null);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) root.classList.add('dark');
-    else root.classList.remove('dark');
-    try {
-      localStorage.setItem('meridian_theme', darkMode ? 'dark' : 'light');
-    } catch {
-      // ignore storage failure
-    }
-  }, [darkMode]);
+  const [geoSegmentPrefill, setGeoSegmentPrefill] = useState<{
+    countryIds: string[];
+    label: string;
+  } | null>(null);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -111,7 +136,7 @@ function MeridianAdminApp() {
   if (checkingAuth) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] flex items-center justify-center text-sm text-slate-500">
-        Loading Meridian Platform…
+        Loading Argxi Audience…
       </div>
     );
   }
@@ -121,7 +146,7 @@ function MeridianAdminApp() {
       <AuthGate
         requiresBootstrap={requiresBootstrap}
         darkMode={darkMode}
-        onToggleDark={() => setDarkMode((d) => !d)}
+        onToggleDark={onToggleDark}
         onAuthenticated={handleAuthenticated}
       />
     );
@@ -139,7 +164,7 @@ function MeridianAdminApp() {
       rangeDays={rangeDays}
       onRangeDaysChange={setRangeDays}
       darkMode={darkMode}
-      onToggleDark={() => setDarkMode((d) => !d)}
+      onToggleDark={onToggleDark}
       onLogout={handleLogout}
       notifications={notifications}
       onMarkNotificationRead={markNotificationRead}
@@ -155,13 +180,35 @@ function MeridianAdminApp() {
         />
       )}
       {activeSection === 'geo' && (
-        <GeoIntelligenceView orgId={selectedOrgId} rangeDays={rangeDays} darkMode={darkMode} />
+        <GeoIntelligenceView
+          orgId={selectedOrgId}
+          rangeDays={rangeDays}
+          darkMode={darkMode}
+          onLaunchCampaignForTerritory={(geoIds, label) => {
+            setPrefillDraft({
+              name: `${label} Territory Campaign`,
+              budgetUsd: 5000,
+              durationDays: 30,
+              targetGeoIds: geoIds,
+            });
+            setActiveSection('campaigns');
+          }}
+          onCreateSegmentForTerritory={(countryIds, label) => {
+            setGeoSegmentPrefill({ countryIds, label });
+            setActiveSection('segments');
+          }}
+        />
       )}
       {activeSection === 'audience' && (
         <AudienceView orgId={selectedOrgId} permissions={permissions} />
       )}
       {activeSection === 'segments' && (
-        <SegmentsView orgId={selectedOrgId} permissions={permissions} />
+        <SegmentsView
+          orgId={selectedOrgId}
+          permissions={permissions}
+          prefillTerritory={geoSegmentPrefill}
+          onClearPrefill={() => setGeoSegmentPrefill(null)}
+        />
       )}
       {activeSection === 'campaigns' && (
         <CampaignsView
@@ -185,7 +232,7 @@ function MeridianAdminApp() {
         <AcquisitionView orgId={selectedOrgId} darkMode={darkMode} />
       )}
       {activeSection === 'analytics' && (
-        <AnalyticsView orgId={selectedOrgId} rangeDays={rangeDays} />
+        <AnalyticsView orgId={selectedOrgId} rangeDays={rangeDays} darkMode={darkMode} />
       )}
       {activeSection === 'trust' && (
         <TrustView orgId={selectedOrgId} permissions={permissions} />

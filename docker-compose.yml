@@ -1,52 +1,66 @@
 services:
-  meridian-app:
+  argxi-audience:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: meridian-audience-platform
+    container_name: argxi-audience-platform
     ports:
       - "3000:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
       - DATA_DIR=/app/data
+      - APP_URL=${APP_URL:-}
       - COHORT_MIN_SIZE=${COHORT_MIN_SIZE:-5}
       - SESSION_SECRET=${SESSION_SECRET:-}
       - PLATFORM_ADMIN_EMAIL=${PLATFORM_ADMIN_EMAIL:-}
       - PLATFORM_ADMIN_PASSCODE=${PLATFORM_ADMIN_PASSCODE:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - TRUEMOI_CLIENT_ID=${TRUEMOI_CLIENT_ID:-}
+      - TRUEMOI_CLIENT_SECRET=${TRUEMOI_CLIENT_SECRET:-}
+      - TRUEMOI_AUTH_DOMAIN=${TRUEMOI_AUTH_DOMAIN:-}
+      - TRUEMOI_AUTH_REALM=${TRUEMOI_AUTH_REALM:-}
+      - TRUEMOI_API_URL=${TRUEMOI_API_URL:-}
+      - TRUEMOI_WIDGET_URL=${TRUEMOI_WIDGET_URL:-}
+      - TRUEMOI_VERIFY_API_KEY=${TRUEMOI_VERIFY_API_KEY:-}
+      - TRUEMOI_WEBHOOK_SECRET=${TRUEMOI_WEBHOOK_SECRET:-}
+      - OPENPAY_API_KEY=${OPENPAY_API_KEY:-}
+      - OPENPAY_BASE_URL=${OPENPAY_BASE_URL:-}
+      - OPENPAY_MERCHANT_ID=${OPENPAY_MERCHANT_ID:-}
+      - OPENPAY_APP_ID=${OPENPAY_APP_ID:-}
+      - OPENPAY_WEBHOOK_SECRET=${OPENPAY_WEBHOOK_SECRET:-}
       - DATABASE_URL=${DATABASE_URL:-}
       - REDIS_URL=${REDIS_URL:-}
     volumes:
-      - meridian_data:/app/data
+      - argxi_audience_data:/app/data
     restart: unless-stopped
 
   postgres-postgis:
     profiles: ["enterprise"]
     image: postgis/postgis:16-3.4
-    container_name: meridian-postgres-postgis
+    container_name: argxi-audience-postgres-postgis
     environment:
-      - POSTGRES_DB=${POSTGRES_DB:-meridian}
-      - POSTGRES_USER=${POSTGRES_USER:-meridian}
+      - POSTGRES_DB=${POSTGRES_DB:-argxi_audience}
+      - POSTGRES_USER=${POSTGRES_USER:-argxi}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-change_me_in_production}
     ports:
       - "5432:5432"
     volumes:
-      - meridian_pgdata:/var/lib/postgresql/data
+      - argxi_audience_pgdata:/var/lib/postgresql/data
       - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     restart: unless-stopped
 
   redis:
     profiles: ["enterprise"]
     image: redis:7-alpine
-    container_name: meridian-redis
+    container_name: argxi-audience-redis
     ports:
       - "6379:6379"
     volumes:
-      - meridian_redis:/data
+      - argxi_audience_redis:/data
     restart: unless-stopped
 
 volumes:
-  meridian_data:
-  meridian_pgdata:
-  meridian_redis:
+  argxi_audience_data:
+  argxi_audience_pgdata:
+  argxi_audience_redis:

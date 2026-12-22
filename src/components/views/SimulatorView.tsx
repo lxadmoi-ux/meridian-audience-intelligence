@@ -7,7 +7,15 @@ import { fmtNum, fmtUsd } from '../../types/meridian';
 interface SimulatorViewProps {
   orgId: string;
   darkMode: boolean;
-  onCreateDraftFromScenario: (draft: { name: string; budgetUsd: number; durationDays: number; targetGeoIds: string[] }) => void;
+  onCreateDraftFromScenario: (draft: {
+    name: string;
+    budgetUsd: number;
+    durationDays: number;
+    targetGeoIds: string[];
+    payoutRail?: 'fiat' | 'crypto' | 'none';
+    payoutCurrency?: string;
+    payoutNetwork?: string;
+  }) => void;
 }
 
 export const SimulatorView: React.FC<SimulatorViewProps> = ({
@@ -15,10 +23,18 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
   darkMode,
   onCreateDraftFromScenario,
 }) => {
-  const [scenarios, setScenarios] = useState([
-    { name: 'Conservative (Nigeria Paid)', targetGeoIds: ['ctry_ng'], budgetUsd: 5000, durationDays: 30, expectedEntryIncentiveUsd: 100, channelMix: 'paid' },
-    { name: 'Viral Referral (West Africa)', targetGeoIds: ['ctry_ng', 'ctry_gh'], budgetUsd: 5000, durationDays: 30, expectedEntryIncentiveUsd: 250, channelMix: 'referral' },
-    { name: 'Balanced Multi-Market', targetGeoIds: ['ctry_ng', 'ctry_ke', 'ctry_gb'], budgetUsd: 10000, durationDays: 45, expectedEntryIncentiveUsd: 150, channelMix: 'campaign' },
+  const [scenarios, setScenarios] = useState<Array<{
+    name: string;
+    targetGeoIds: string[];
+    budgetUsd: number;
+    durationDays: number;
+    expectedEntryIncentiveUsd: number;
+    channelMix: string;
+    payoutRail: 'fiat' | 'crypto' | 'none';
+  }>>([
+    { name: 'Conservative (Nigeria Paid)', targetGeoIds: ['ctry_ng'], budgetUsd: 5000, durationDays: 30, expectedEntryIncentiveUsd: 100, channelMix: 'paid', payoutRail: 'fiat' },
+    { name: 'Viral Referral (West Africa)', targetGeoIds: ['ctry_ng', 'ctry_gh'], budgetUsd: 5000, durationDays: 30, expectedEntryIncentiveUsd: 250, channelMix: 'referral', payoutRail: 'crypto' },
+    { name: 'Balanced Multi-Market', targetGeoIds: ['ctry_ng', 'ctry_ke', 'ctry_gb'], budgetUsd: 10000, durationDays: 45, expectedEntryIncentiveUsd: 150, channelMix: 'campaign', payoutRail: 'crypto' },
   ]);
   const [results, setResults] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -95,6 +111,24 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
                   <option value="organic">Organic</option>
                 </select>
               </label>
+              <label className="space-y-1 col-span-2">
+                <span className="text-slate-500">Winner Payout Rail</span>
+                <select
+                  value={sc.payoutRail}
+                  onChange={(e) =>
+                    setScenarios((p) =>
+                      p.map((x, i) =>
+                        i === idx ? { ...x, payoutRail: e.target.value as 'fiat' | 'crypto' | 'none' } : x
+                      )
+                    )
+                  }
+                  className="w-full h-8 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1120]"
+                >
+                  <option value="fiat">Fiat · Bank Transfer</option>
+                  <option value="crypto">Crypto · Wallet (USDT/USDC)</option>
+                  <option value="none">Non-Monetary Prize</option>
+                </select>
+              </label>
             </div>
           </div>
         ))}
@@ -132,6 +166,8 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
                   <div className="flex justify-between"><span className="text-slate-500">Expected Registrations</span><span className="font-semibold">{fmtNum(r.estimates.expectedRegistrations)}</span></div>
                   <div className="flex justify-between"><span className="text-slate-500">Verified (range)</span><span className="font-semibold text-emerald-700 dark:text-emerald-400">{fmtNum(r.estimates.expectedVerifiedUsers)} ({fmtNum(r.estimates.rangeLowVerified)}–{fmtNum(r.estimates.rangeHighVerified)})</span></div>
                   <div className="flex justify-between"><span className="text-slate-500">Cost / Verified User</span><span className="font-medium">{fmtUsd(r.estimates.expectedCostPerVerifiedUsd)}</span></div>
+                  <div className="flex justify-between"><span className="text-slate-500">Truemoi Readiness</span><span className="font-medium text-emerald-700 dark:text-emerald-400">{r.estimates.truemoiReadinessPct ?? 0}%</span></div>
+                  <div className="flex justify-between"><span className="text-slate-500">Est. Payout Fees</span><span className="font-medium">{fmtUsd(r.estimates.estimatedPayoutFeesUsd ?? 0)}</span></div>
                   <div className="flex justify-between"><span className="text-slate-500">Est. Fraud Review Rate</span><span className="text-amber-600 dark:text-amber-400">{r.estimates.estimatedFraudReviewRatePct}%</span></div>
                 </div>
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1 text-[11px] text-slate-500">
@@ -139,7 +175,18 @@ export const SimulatorView: React.FC<SimulatorViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => onCreateDraftFromScenario({ name: r.name, budgetUsd: r.budgetUsd, durationDays: r.durationDays, targetGeoIds: scenarios[idx].targetGeoIds })}
+                  onClick={() => {
+                    const rail = scenarios[idx].payoutRail;
+                    onCreateDraftFromScenario({
+                      name: r.name,
+                      budgetUsd: r.budgetUsd,
+                      durationDays: r.durationDays,
+                      targetGeoIds: scenarios[idx].targetGeoIds,
+                      payoutRail: rail,
+                      payoutCurrency: rail === 'crypto' ? 'USDT' : rail === 'fiat' ? 'USD' : undefined,
+                      payoutNetwork: rail === 'crypto' ? 'TRC20' : undefined,
+                    });
+                  }}
                   className="w-full h-8 rounded-lg border border-slate-200 dark:border-slate-700 font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
                   Create campaign draft

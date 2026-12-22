@@ -195,10 +195,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
               {isClaimMode
-                ? 'The platform auto-bootstrapped its default white-label config on startup. Set your initial admin passcode once to unlock branding, BYOK policies, and workspace governance.'
-                : adminStatus.envManaged
-                ? 'Admin access is governed by the PLATFORM_ADMIN_PASSCODE secret configured on the server.'
-                : 'Enter your claimed administrator passcode to customize white-label branding and platform rules.'}
+                ? 'Set your initial admin passcode once to unlock branding and workspace controls.'
+                : 'Enter your administrator passcode to manage branding and platform settings.'}
             </p>
           </div>
 
@@ -648,8 +646,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   <option value="disabled">Disable AI Brand Advisor across platform</option>
                 </select>
                 <p className="text-xs text-slate-500">
-                  Server environment key status:{' '}
-                  {serverAiAvailable ? 'Configured via Secrets' : 'Not configured'}
+                  Advisor key status:{' '}
+                  {serverAiAvailable ? 'Connected' : 'Not configured'}
                 </p>
               </div>
 

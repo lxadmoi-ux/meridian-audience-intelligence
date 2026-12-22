@@ -1,6 +1,6 @@
-# Meridian — Audience Intelligence, Acquisition & Campaign Platform
+# Argxi Audience — Audience Intelligence, Acquisition & Campaign Platform
 
-Enterprise-ready platform unifying global geospatial market intelligence, first-party Audience CDP, nested AND/OR segmentation, acquisition & referral attribution, campaign & giveaway management (with live public `/c/:slug` pages), fraud trust review, predictive analytics, server-side Gemini AI querying, and 13 exportable enterprise reports.
+Enterprise-ready platform unifying global geospatial market intelligence, first-party Audience CDP, recursive nested AND/OR/NOT segmentation, acquisition & referral attribution, campaign & giveaway management (with live public `/c/:slug` pages), fraud trust review & configurable rules, predictive analytics, server-side Gemini AI querying, and 13 exportable enterprise reports.
 
 ## Quick Start (Local Development)
 
@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. On first run (when `PLATFORM_ADMIN_PASSCODE` is not set), Meridian presents the **Claim Super Admin Account** flow.
+Open `http://localhost:3000`. On first run (when `PLATFORM_ADMIN_PASSCODE` is not set), Argxi Audience presents the **Claim Super Admin Account** flow.
 
 ## Docker Deployment
 
@@ -40,4 +40,4 @@ npm run build
 
 ## Data Notice
 
-By default, Meridian seeds a deterministic **Demo Seed Dataset — Synthetic Cohort** (641 profiles across 2 organizations, 6 campaigns, referral funnel events, and 18 flagged trust cases) alongside bundled **UN WPP / World Bank** macro population reference estimates. First-party audience metrics and external population estimates are strictly separated across the UI, API, and reports.
+By default, Argxi Audience seeds a deterministic **Demo Seed Dataset — Synthetic Cohort** (641 profiles across 2 organizations, 6 campaigns, referral funnel events, and 18 flagged trust cases) alongside bundled **UN WPP / World Bank** macro population reference estimates. First-party audience metrics and external population estimates are strictly separated across the UI, API, and reports.

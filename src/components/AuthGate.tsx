@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Globe2, Lock, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { Globe2, Moon, Sun } from 'lucide-react';
 import { apiRequest } from '../utils/meridianApi';
+import { useWhitelabel } from '../utils/whitelabel';
 import type { SessionBundle } from '../types/meridian';
 
 interface AuthGateProps {
@@ -16,6 +17,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   onToggleDark,
   onAuthenticated,
 }) => {
+  const { branding } = useWhitelabel();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -45,12 +47,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-[#0F172A] dark:text-[#F8FAFC] flex flex-col">
       <header className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#2563EB] flex items-center justify-center text-white">
-            <Globe2 className="w-4 h-4" />
-          </div>
+          {branding.logoUrl ? (
+            <img
+              src={branding.logoUrl}
+              alt={branding.brandName}
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-lg object-contain"
+            />
+          ) : (
+            <div
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-white"
+              style={{ backgroundColor: branding.primaryColor }}
+            >
+              <Globe2 className="w-4 h-4" />
+            </div>
+          )}
           <div>
-            <span className="font-semibold tracking-tight text-sm block leading-none">Meridian</span>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">Audience Intelligence</span>
+            <span className="font-semibold tracking-tight text-sm block leading-none">{branding.brandName}</span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">Intelligence Platform</span>
           </div>
         </div>
         <button
@@ -78,27 +92,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 Unifies global geospatial analytics, audience segmentation, acquisition funnels, campaign orchestration, fraud review, and privacy governance in one workspace.
               </p>
             </div>
-
-            <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800 space-y-2.5 text-xs text-slate-600 dark:text-slate-400">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Scrypt-hashed auth, RBAC, and tenant isolation</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-[#2563EB] dark:text-blue-400 shrink-0" />
-                <span>Session tokens held strictly in browser memory</span>
-              </div>
-            </div>
           </div>
 
           {/* Auth form pane */}
           <div className="md:col-span-7 p-8 flex flex-col justify-center">
             <h2 className="text-xl font-semibold tracking-tight mb-1">
-              {requiresBootstrap ? 'Claim Super Admin Account' : 'Sign in to Meridian'}
+              {requiresBootstrap ? 'Claim Super Admin Account' : `Sign in to ${branding.brandName}`}
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
               {requiresBootstrap
-                ? 'First-run setup detected. Create the initial Super Administrator to unlock the platform.'
+                ? 'Create the initial administrator account to access the workspace.'
                 : 'Enter your administrator credentials to access your organization workspace.'}
             </p>
 
@@ -166,10 +169,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     : 'Sign In'}
               </button>
             </form>
-
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-6">
-              Data notice: Initial workspace loads a labeled synthetic demonstration cohort alongside bundled macro population estimates.
-            </p>
           </div>
         </div>
       </main>
