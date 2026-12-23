@@ -5,6 +5,7 @@ import { statusColorClass } from '../../types/meridian';
 import { WhitelabelStudioPanel } from './WhitelabelStudioPanel';
 import { GeoDirectoryPanel } from './GeoDirectoryPanel';
 import { PayoutsSettingsPanel } from './PayoutsSettingsPanel';
+import { BackupRestorePanel } from './BackupRestorePanel';
 
 interface AdminViewProps {
   orgId: string;
@@ -13,7 +14,7 @@ interface AdminViewProps {
 
 export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
   const [data, setData] = useState<any | null>(null);
-  const [tab, setTab] = useState<'whitelabel' | 'payouts' | 'geo' | 'orgs' | 'team' | 'integrations' | 'api' | 'retention' | 'audit'>('whitelabel');
+  const [tab, setTab] = useState<'whitelabel' | 'payouts' | 'geo' | 'orgs' | 'team' | 'integrations' | 'api' | 'retention' | 'backup' | 'audit'>('whitelabel');
   const [newKeyName, setNewKeyName] = useState('');
   const [revealedKeyOnce, setRevealedKeyOnce] = useState<string | null>(null);
   const [newOrgName, setNewOrgName] = useState('');
@@ -47,7 +48,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
       body: JSON.stringify({
         name: newKeyName.trim(),
         organizationId: orgId === 'all' ? undefined : orgId,
-        scopes: ['events:write', 'audience:read'],
+        scopes: ['events:write', 'audience:read', 'ad_context:read'],
       }),
     });
     setRevealedKeyOnce(res.plaintextKeyOnce);
@@ -170,6 +171,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
     { key: 'orgs', label: 'Organizations' },
     { key: 'team', label: 'Team & Roles' },
     { key: 'retention', label: 'Data Retention' },
+    ...(canWrite ? [{ key: 'backup' as const, label: 'Backup & Restore' }] : []),
     { key: 'audit', label: 'Audit Log' },
   ];
 
@@ -215,6 +217,10 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
 
       {tab === 'geo' && (
         <GeoDirectoryPanel canWrite={canWrite} onNotice={setNotice} />
+      )}
+
+      {tab === 'backup' && (
+        <BackupRestorePanel onNotice={setNotice} onRestored={() => { load().catch(() => {}); }} />
       )}
 
       {tab === 'integrations' && (
@@ -324,12 +330,28 @@ export const AdminView: React.FC<AdminViewProps> = ({ orgId, permissions }) => {
               <input
                 value={newKeyName}
                 onChange={(e) => setNewKeyName(e.target.value)}
-                placeholder="API key name (e.g. Mobile App Ingestion)"
+                placeholder="API key name (e.g. Argxi Core Ad Network Bridge)"
                 className="flex-1 min-w-[200px] h-9 px-3 rounded-lg text-xs border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120]"
               />
               <button type="button" onClick={mintKey} className="h-9 px-4 rounded-lg bg-[#2563EB] text-white text-xs font-medium">Generate Key</button>
             </div>
           )}
+
+          <div className="bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-xl p-4 text-xs space-y-1.5">
+            <div className="font-semibold text-slate-800 dark:text-slate-100">Ad &amp; Watch Network Bridge (Zero-PII Age &amp; Consent Targeting)</div>
+            <p className="text-slate-600 dark:text-slate-400">
+              API keys created above include <code className="font-mono">ad_context:read</code> for signed, zero-PII audience context tokens (<code className="font-mono">axc1.*</code>). External ad servers never receive emails, names, or exact birthdates.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-1 font-mono text-[11px] text-slate-600 dark:text-slate-300 pt-1">
+              <span>GET /api/v1/audience/schema</span>
+              <span>GET /api/member/ad-context-token</span>
+              <span>POST /api/v1/audience/context</span>
+              <span>POST /api/v1/audience/context/verify</span>
+              <span>POST /api/v1/audience/evaluate-ad</span>
+              <span>POST /api/v1/audience/age-reach</span>
+              <span>POST /api/v1/ad-events/ingest</span>
+            </div>
+          </div>
 
           <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <table className="w-full text-left text-xs">

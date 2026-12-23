@@ -89,8 +89,8 @@ export function buildDefaultWhitelabel(): WhitelabelConfig {
   };
 }
 
-const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
-const DB_PATH = path.join(DATA_DIR, 'argxi-audience-db.json');
+export const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
+export const DB_PATH = path.join(DATA_DIR, 'argxi-audience-db.json');
 const LEGACY_DB_PATH = path.join(DATA_DIR, 'meridian-db.json');
 
 let memoryDb: PlatformDatabase | null = null;
@@ -299,6 +299,31 @@ export function saveDatabase(db: PlatformDatabase): void {
   fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf8');
   fs.renameSync(tmpPath, DB_PATH);
   memoryDb = db;
+}
+
+export function refreshDatabaseRuntimeState(db: PlatformDatabase): void {
+  const gem = db.integrations.find((i) => i.providerKey === 'gemini');
+  if (gem) {
+    gem.status = process.env.GEMINI_API_KEY ? 'connected' : 'unconfigured';
+  }
+  bootstrapWhitelabel(db);
+  memoryDb = db;
+}
+
+export function getDatabaseFileInfo(): { path: string; sizeBytes: number; updatedAt: string | null } {
+  try {
+    if (fs.existsSync(DB_PATH)) {
+      const stat = fs.statSync(DB_PATH);
+      return {
+        path: DB_PATH,
+        sizeBytes: stat.size,
+        updatedAt: stat.mtime.toISOString(),
+      };
+    }
+  } catch {
+    // ignore stat failure
+  }
+  return { path: DB_PATH, sizeBytes: 0, updatedAt: null };
 }
 
 export function appendAudit(

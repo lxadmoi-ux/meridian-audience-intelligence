@@ -209,6 +209,10 @@ export interface AudienceUser {
   truemoiVerifiedCountry?: string | null;
   truemoiVerifiedCoords?: { latitude: number; longitude: number } | null;
   truemoiVerifiedContacts?: { email?: boolean; phone?: boolean };
+  truemoiAgeVerified?: boolean;
+  truemoiBirthdateVerified?: string | null;
+  truemoiAgeOver18?: boolean;
+  truemoiAgeOver21?: boolean;
   truemoiLastWebhookEvent?: string | null;
   truemoiLastSyncedAt?: string;
   onboardingCompletedAt?: string;
@@ -649,7 +653,7 @@ export interface ApiKeyRecord {
   name: string;
   keyPrefix: string;
   keyHashSha256: string;
-  scopes: ('events:write' | 'audience:read' | 'segments:read' | 'campaigns:read')[];
+  scopes: ('events:write' | 'audience:read' | 'segments:read' | 'campaigns:read' | 'ad_context:read')[];
   rateLimitPerMin: number;
   revoked: boolean;
   usageCount: number;

@@ -179,6 +179,32 @@ export interface TruemoiVerificationSnapshot {
   verifiedName: { firstName: string | null; lastName: string | null };
   verifiedAddressLocality: string | null;
   verifiedAddressRegion: string | null;
+  verifiedBirthdate: string | null;
+  verifiedAgeYears: number | null;
+  verifiedAgeOver18: boolean | null;
+  verifiedAgeOver21: boolean | null;
+}
+
+export function computeAgeYearsFromBirthdate(
+  birthdate: string | null | undefined,
+  nowMs: number = Date.now()
+): number | null {
+  if (!birthdate || typeof birthdate !== 'string') return null;
+  const match = birthdate.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!Number.isInteger(year) || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const now = new Date(nowMs);
+  let age = now.getUTCFullYear() - year;
+  const curMonth = now.getUTCMonth() + 1;
+  const curDay = now.getUTCDate();
+  if (curMonth < month || (curMonth === month && curDay < day)) {
+    age -= 1;
+  }
+  if (age < 0 || age > 130) return null;
+  return age;
 }
 
 const VALID_VERIFICATION_STATUSES = new Set<NonNullable<AudienceUser['truemoiVerificationStatus']>>([
@@ -232,6 +258,32 @@ export function extractTruemoiVerificationSnapshot(
   const coords = getVerifiedAddressCoordinates({ verified_claims: verifiedClaims });
   const addr = getVerifiedAddress({ verified_claims: verifiedClaims });
 
+  const rawBirthdate =
+    getVerifiedClaim<string>({ verified_claims: verifiedClaims }, 'birthdate') ||
+    getVerifiedClaim<string>({ verified_claims: verifiedClaims }, 'date_of_birth') ||
+    (userObj && 'birthdate' in userObj && typeof (userObj as { birthdate?: unknown }).birthdate === 'string'
+      ? (userObj as { birthdate: string }).birthdate
+      : null);
+  const verifiedBirthdate =
+    rawBirthdate && /^\d{4}-\d{2}-\d{2}/.test(rawBirthdate.trim())
+      ? rawBirthdate.trim().slice(0, 10)
+      : null;
+  const verifiedAgeYears = computeAgeYearsFromBirthdate(verifiedBirthdate);
+  const claimOver18 = getVerifiedClaim<boolean>({ verified_claims: verifiedClaims }, 'age_over_18');
+  const claimOver21 = getVerifiedClaim<boolean>({ verified_claims: verifiedClaims }, 'age_over_21');
+  const verifiedAgeOver18 =
+    typeof claimOver18 === 'boolean'
+      ? claimOver18
+      : verifiedAgeYears !== null
+        ? verifiedAgeYears >= 18
+        : null;
+  const verifiedAgeOver21 =
+    typeof claimOver21 === 'boolean'
+      ? claimOver21
+      : verifiedAgeYears !== null
+        ? verifiedAgeYears >= 21
+        : null;
+
   return {
     status: normalizeTruemoiStatus(claim?.status),
     tier: typeof claim?.tier === 'number' ? claim.tier : undefined,
@@ -253,6 +305,10 @@ export function extractTruemoiVerificationSnapshot(
     },
     verifiedAddressLocality: addr?.locality ?? null,
     verifiedAddressRegion: addr?.region ?? null,
+    verifiedBirthdate,
+    verifiedAgeYears,
+    verifiedAgeOver18,
+    verifiedAgeOver21,
   };
 }
 
@@ -275,6 +331,22 @@ export function applyTruemoiSnapshotToUser(
   }
   if (snapshot.verifiedCoords) {
     user.truemoiVerifiedCoords = snapshot.verifiedCoords;
+  }
+  if (snapshot.status === 'verified' && (snapshot.verifiedBirthdate || snapshot.verifiedAgeOver18 !== null || snapshot.verifiedAgeOver21 !== null)) {
+    user.truemoiAgeVerified = true;
+    if (snapshot.verifiedBirthdate) {
+      user.truemoiBirthdateVerified = snapshot.verifiedBirthdate;
+    }
+    if (snapshot.verifiedAgeYears !== null) {
+      user.age = snapshot.verifiedAgeYears;
+      if (snapshot.verifiedAgeYears >= 55) user.ageBracket = '55+';
+      else if (snapshot.verifiedAgeYears >= 45) user.ageBracket = '45-54';
+      else if (snapshot.verifiedAgeYears >= 35) user.ageBracket = '35-44';
+      else if (snapshot.verifiedAgeYears >= 25) user.ageBracket = '25-34';
+      else user.ageBracket = '18-24';
+    }
+    if (snapshot.verifiedAgeOver18 !== null) user.truemoiAgeOver18 = snapshot.verifiedAgeOver18;
+    if (snapshot.verifiedAgeOver21 !== null) user.truemoiAgeOver21 = snapshot.verifiedAgeOver21;
   }
   user.truemoiLastSyncedAt = now;
 

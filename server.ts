@@ -5,7 +5,23 @@ import express, { type Request, type Response } from 'express';
 import cookieParser from 'cookie-parser';
 import { z } from 'zod';
 import { GoogleGenAI } from '@google/genai';
-import { loadDatabase, saveDatabase, appendAudit, buildDefaultWhitelabel } from './server/store.ts';
+import {
+  DATA_DIR,
+  loadDatabase,
+  saveDatabase,
+  appendAudit,
+  buildDefaultWhitelabel,
+  getDatabaseFileInfo,
+  refreshDatabaseRuntimeState,
+} from './server/store.ts';
+import {
+  computeBackupCounts,
+  createPlatformBackupEnvelope,
+  listSafetyBackups,
+  replaceDatabaseInPlace,
+  validatePlatformBackupPayload,
+  writeSafetyBackupFile,
+} from './server/backup.ts';
 import {
   canAccessOrg,
   createAuthMiddleware,
@@ -66,6 +82,7 @@ import {
   DEFAULT_DRAW_POLICY,
   DEFAULT_OPPORTUNITY_WEIGHTS,
   evaluateFraudForUser,
+  evaluateSegmentNode,
   matchesUserGeo,
   previewSegment,
   resolveDrawPolicy,
@@ -73,6 +90,16 @@ import {
   simulateCampaign,
   simulateFairDraw,
 } from './server/engines.ts';
+import {
+  AD_CONTEXT_AGE_BRACKETS,
+  buildAudienceContext,
+  estimateAgeCohortReach,
+  evaluateAdEligibility,
+  getAudienceContextSchemaContract,
+  signAudienceContextToken,
+  verifyAudienceContextToken,
+  type AdEligibilityCriteria,
+} from './server/adContext.ts';
 import {
   DEFAULT_CRYPTO_NETWORKS,
   WEBHOOK_SIGNATURE_HEADER,
@@ -125,21 +152,57 @@ app.disable('x-powered-by');
 // CRITICAL for AI Studio Nginx reverse proxy (X-Forwarded-Proto: https) so Secure SameSite=None cookies emit properly
 app.set('trust proxy', 1);
 app.use(cookieParser());
-app.use(
-  express.json({
-    limit: '2mb',
-    verify: (req: Request & { rawBody?: string }, _res, buf) => {
-      if (req.originalUrl?.startsWith('/api/webhooks/truemoi')) {
-        req.rawBody = buf.toString('utf8');
-      }
-    },
-  })
-);
+const standardJsonParser = express.json({
+  limit: '2mb',
+  verify: (req: Request & { rawBody?: string }, _res, buf) => {
+    if (
+      req.originalUrl?.startsWith('/api/webhooks/truemoi') ||
+      req.originalUrl?.startsWith('/api/webhooks/openpay')
+    ) {
+      req.rawBody = buf.toString('utf8');
+    }
+  },
+});
+const backupJsonParser = express.json({ limit: '50mb' });
+app.use((req, res, next) => {
+  if (
+    req.originalUrl?.startsWith('/api/admin/backup/validate') ||
+    req.originalUrl?.startsWith('/api/admin/backup/import')
+  ) {
+    backupJsonParser(req, res, next);
+    return;
+  }
+  standardJsonParser(req, res, next);
+});
 
 // Security headers suitable for preview iframe & enterprise deployment
-app.use((_req, res, next) => {
+const allowedCorsOrigins = new Set(
+  (process.env['CORS_ALLOWED_ORIGINS'] || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+);
+app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/+$/, '') : '';
+  const isPublicSchema = req.path === '/api/v1/audience/schema';
+  const isBridgeRoute =
+    req.path.startsWith('/api/v1/audience/') || req.path === '/api/v1/ad-events/ingest';
+  if (isPublicSchema) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  } else if (isBridgeRoute && origin && allowedCorsOrigins.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-API-Key, X-Audience-Token');
+  }
+  if (req.method === 'OPTIONS' && (isPublicSchema || isBridgeRoute)) {
+    res.status(204).end();
+    return;
+  }
   next();
 });
 
@@ -390,12 +453,23 @@ function getCohortMinSize(orgId: string | null): number {
 // HEALTH & METADATA
 // =========================================================================
 app.get('/api/health', (_req, res) => {
+  const truemoiCfg = getTruemoiConfig();
+  const openPayCfg = getOpenPayRuntimeConfig(db.payoutConfig || buildDefaultOpenPaySettings());
   res.json({
     ok: true,
     service: 'argxi-audience',
     isDemonstrationData: db.meta.isDemonstrationData,
     datasetLabel: db.meta.datasetLabel,
     hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+    readiness: {
+      hasSessionSecret: Boolean(process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16),
+      hasAudienceContextSecret: Boolean(process.env.AUDIENCE_CONTEXT_SECRET && process.env.AUDIENCE_CONTEXT_SECRET.length >= 16),
+      hasTruemoiOAuth: truemoiCfg.configured,
+      hasTruemoiWebhookSecret: truemoiCfg.hasWebhookSecret,
+      hasOpenPayKey: openPayCfg.hasApiKey,
+      hasOpenPayWebhookSecret: openPayCfg.hasWebhookSecret,
+      truemoiSdkVersion: TRUEMOI_SDK_VERSION,
+    },
   });
 });
 
@@ -3149,7 +3223,7 @@ app.post('/api/admin/api-keys', requireAuth, requirePermission('admin:write'), (
   const schema = z.object({
     name: z.string().min(2).max(80),
     organizationId: z.string().optional(),
-    scopes: z.array(z.enum(['events:write', 'audience:read', 'segments:read', 'campaigns:read'])).min(1),
+    scopes: z.array(z.enum(['events:write', 'audience:read', 'segments:read', 'campaigns:read', 'ad_context:read'])).min(1),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -3205,6 +3279,130 @@ app.post('/api/admin/api-keys/:id/revoke', requireAuth, requirePermission('admin
   });
   saveDatabase(db);
   res.json({ ok: true });
+});
+
+// =========================================================================
+// FULL PLATFORM DATA BACKUP, VALIDATION & MIGRATION RESTORE (SUPER ADMIN)
+// =========================================================================
+function requireSuperAdmin(req: AuthedRequest, res: Response, next: express.NextFunction) {
+  if (!req.adminUser || req.adminUser.role !== 'super_admin') {
+    res.status(403).json({ error: 'Only a Super Admin can export or import the full platform database.' });
+    return;
+  }
+  next();
+}
+
+app.get('/api/admin/backup/summary', requireAuth, requirePermission('admin:write'), requireSuperAdmin, (_req: AuthedRequest, res) => {
+  res.json({
+    schemaVersion: db.meta?.schemaVersion || '1.0.0',
+    brandName: db.whitelabel?.brandName || 'Argxi Reserve',
+    updatedAt: db.meta?.updatedAt || null,
+    file: getDatabaseFileInfo(),
+    counts: computeBackupCounts(db),
+    safetyBackups: listSafetyBackups(DATA_DIR),
+  });
+});
+
+app.get('/api/admin/backup/export', requireAuth, requirePermission('admin:write'), requireSuperAdmin, (req: AuthedRequest, res) => {
+  const mode = String(req.query.format || 'envelope').toLowerCase() === 'raw' ? 'raw' : 'envelope';
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  appendAudit(db, {
+    organizationId: null,
+    actorId: req.adminUser!.id,
+    actorLabel: req.adminUser!.email,
+    action: 'PLATFORM_BACKUP_EXPORTED',
+    entityType: 'platform_backup',
+    detail: `Exported full platform database snapshot (${mode} format, ${db.users.length} users, ${db.campaigns.length} campaigns).`,
+  });
+  saveDatabase(db);
+
+  const payload = mode === 'raw' ? db : createPlatformBackupEnvelope(db);
+  const filename =
+    mode === 'raw'
+      ? `argxi-audience-db-${stamp}.json`
+      : `argxi-platform-backup-${stamp}.json`;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(JSON.stringify(payload, null, 2));
+});
+
+app.post('/api/admin/backup/validate', requireAuth, requirePermission('admin:write'), requireSuperAdmin, (req: AuthedRequest, res) => {
+  const rawPayload =
+    req.body && typeof req.body === 'object' && 'backup' in req.body
+      ? (req.body as { backup: unknown }).backup
+      : req.body;
+  const check = validatePlatformBackupPayload(rawPayload);
+  res.json({
+    valid: check.valid,
+    sourceFormat: check.sourceFormat,
+    checksumVerified: check.checksumVerified,
+    exportedAt: check.exportedAt,
+    schemaVersion: check.schemaVersion,
+    brandName: check.brandName,
+    counts: check.counts,
+    currentCounts: computeBackupCounts(db),
+    warnings: check.warnings,
+    errors: check.errors,
+  });
+});
+
+app.post('/api/admin/backup/import', requireAuth, requirePermission('admin:write'), requireSuperAdmin, (req: AuthedRequest, res) => {
+  const body = (req.body || {}) as {
+    backup?: unknown;
+    confirmReplace?: boolean;
+    preserveCurrentAdmin?: boolean;
+  };
+  if (body.confirmReplace !== true) {
+    res.status(400).json({ error: 'Explicit confirmation (confirmReplace: true) is required before overwriting platform data.' });
+    return;
+  }
+  const check = validatePlatformBackupPayload(body.backup);
+  if (!check.valid || !check.database) {
+    res.status(400).json({
+      error: check.errors[0] || 'Backup file failed validation.',
+      errors: check.errors,
+      warnings: check.warnings,
+    });
+    return;
+  }
+
+  // Automatic pre-import safety snapshot written before mutating live state
+  let safetySnapshotFile: string | null = null;
+  try {
+    safetySnapshotFile = writeSafetyBackupFile(DATA_DIR, db);
+  } catch (err) {
+    res.status(500).json({
+      error: `Failed to write pre-import safety backup: ${(err as Error).message}`,
+    });
+    return;
+  }
+
+  const preserveCurrentAdmin = body.preserveCurrentAdmin !== false;
+  const { preservedAdminInjected } = replaceDatabaseInPlace(db, check.database, {
+    preserveAdmin: preserveCurrentAdmin ? req.adminUser! : null,
+  });
+  refreshDatabaseRuntimeState(db);
+  appendAudit(db, {
+    organizationId: null,
+    actorId: req.adminUser!.id,
+    actorLabel: req.adminUser!.email,
+    action: 'PLATFORM_BACKUP_IMPORTED',
+    entityType: 'platform_backup',
+    detail: `Restored platform snapshot (${check.sourceFormat}, ${db.users.length} users, ${db.campaigns.length} campaigns). Safety snapshot: ${safetySnapshotFile}.`,
+  });
+  saveDatabase(db);
+
+  res.json({
+    ok: true,
+    sourceFormat: check.sourceFormat,
+    checksumVerified: check.checksumVerified,
+    preservedAdminInjected,
+    safetySnapshotFile,
+    counts: computeBackupCounts(db),
+    brandName: db.whitelabel?.brandName || 'Argxi Reserve',
+    warnings: check.warnings,
+  });
 });
 
 function isSafeWebhookUrl(raw: string): boolean {
@@ -3364,6 +3562,314 @@ app.post('/api/v1/events', (req: Request, res: Response) => {
   keyRec.lastUsedAt = evt.occurredAt;
   saveDatabase(db);
   res.status(202).json({ accepted: true, eventId: evt.id });
+});
+
+// =========================================================================
+// AD NETWORK BRIDGE — ZERO-PII AUDIENCE CONTEXT & AGE-CRITERIA INTELLIGENCE
+// =========================================================================
+function buildGeoLookupMap() {
+  return new Map(getAllGeoEntities(db).map((g) => [g.id, g]));
+}
+
+function getMatchedSegmentIdsForUser(user: AudienceUser): string[] {
+  const nowMs = Date.now();
+  return db.segments
+    .filter((s) => s.organizationId === user.organizationId)
+    .filter((s) => {
+      if (s.segmentType === 'static') {
+        return Array.isArray(s.staticUserIds) && s.staticUserIds.includes(user.id);
+      }
+      return evaluateSegmentNode(user, s.conditionTree, nowMs);
+    })
+    .map((s) => s.id);
+}
+
+function authenticateApiKeyRequest(
+  req: Request,
+  res: Response,
+  requiredScopes: readonly ('events:write' | 'audience:read' | 'segments:read' | 'campaigns:read' | 'ad_context:read')[]
+) {
+  const providedKey = String(req.headers['x-api-key'] || '').trim();
+  if (!providedKey) {
+    res.status(401).json({ error: 'Missing X-API-Key header' });
+    return null;
+  }
+  const hash = sha256Hex(providedKey);
+  const keyRec = db.apiKeys.find((k) => k.keyHashSha256 === hash && !k.revoked);
+  if (!keyRec || !requiredScopes.some((scope) => keyRec.scopes.includes(scope))) {
+    res.status(403).json({ error: 'Invalid, revoked, or unscoped API key' });
+    return null;
+  }
+  if (!checkRateLimit(`apikey:${keyRec.id}`, keyRec.rateLimitPerMin)) {
+    res.status(429).json({ error: 'Rate limit exceeded' });
+    return null;
+  }
+  keyRec.usageCount += 1;
+  keyRec.lastUsedAt = new Date().toISOString();
+  return keyRec;
+}
+
+const adEligibilityCriteriaSchema = z.object({
+  id: z.string().max(120).optional(),
+  minAge: z.number().int().min(13).max(120).nullable().optional(),
+  maxAge: z.number().int().min(13).max(120).nullable().optional(),
+  ageBrackets: z.array(z.enum(AD_CONTEXT_AGE_BRACKETS)).max(7).nullable().optional(),
+  requireAgeVerified: z.boolean().optional(),
+  allowedCountries: z.array(z.string().trim().length(2)).max(250).nullable().optional(),
+  excludedCountries: z.array(z.string().trim().length(2)).max(250).nullable().optional(),
+  requiredInterests: z.array(z.string().trim().min(1).max(60)).max(30).nullable().optional(),
+  requiredSegmentIds: z.array(z.string().trim().min(1).max(80)).max(30).nullable().optional(),
+  minVerificationTier: z.number().int().min(0).max(5).nullable().optional(),
+  requireMarketingConsent: z.boolean().optional(),
+  maxRiskBucket: z.enum(['low', 'medium', 'high']).nullable().optional(),
+});
+
+// Public machine-readable contract endpoint so external ad networks stay synced
+app.get('/api/v1/audience/schema', (req: Request, res: Response) => {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+  const baseUrl = (process.env['APP_URL'] || `${proto}://${host}`).replace(/\/+$/, '');
+  res.json(getAudienceContextSchemaContract(baseUrl));
+});
+
+// Member-facing: mint their own short-lived zero-PII signed Audience Context Token
+app.get('/api/member/ad-context-token', requireMemberAuth, (req: MemberAuthedRequest, res) => {
+  const user = db.users.find((u) => u.id === req.memberId && u.accountStatus === 'active');
+  if (!user) {
+    res.status(404).json({ error: 'Member not found or inactive' });
+    return;
+  }
+  const geoById = buildGeoLookupMap();
+  const matchedSegmentIds = getMatchedSegmentIdsForUser(user);
+  const claims = buildAudienceContext(user, { geoById, matchedSegmentIds });
+  const signed = signAudienceContextToken(claims);
+  res.json({
+    token: signed.token,
+    headerName: 'X-Audience-Token',
+    expiresAt: signed.expiresAt,
+    signingConfigured: signed.signingConfigured,
+    claims,
+  });
+});
+
+// Server-to-server: resolve zero-PII audience context & signed token by userId or truemoiSub
+app.post('/api/v1/audience/context', (req: Request, res: Response) => {
+  const keyRec = authenticateApiKeyRequest(req, res, ['ad_context:read', 'audience:read']);
+  if (!keyRec) return;
+
+  const schema = z.object({
+    userId: z.string().trim().min(1).max(120).optional(),
+    truemoiSub: z.string().trim().min(1).max(200).optional(),
+    ttlSeconds: z.number().int().min(60).max(3600).optional(),
+  }).refine((v) => Boolean(v.userId || v.truemoiSub), {
+    message: 'Provide either userId or truemoiSub',
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid request' });
+    return;
+  }
+
+  const user = db.users.find(
+    (u) =>
+      u.organizationId === keyRec.organizationId &&
+      u.accountStatus === 'active' &&
+      ((parsed.data.userId && u.id === parsed.data.userId) ||
+        (parsed.data.truemoiSub && u.truemoiSub === parsed.data.truemoiSub))
+  );
+  if (!user) {
+    saveDatabase(db);
+    res.status(404).json({ error: 'Audience profile not found in organization' });
+    return;
+  }
+
+  const geoById = buildGeoLookupMap();
+  const matchedSegmentIds = getMatchedSegmentIdsForUser(user);
+  const claims = buildAudienceContext(user, {
+    geoById,
+    matchedSegmentIds,
+    ttlSeconds: parsed.data.ttlSeconds,
+  });
+  const signed = signAudienceContextToken(claims);
+  saveDatabase(db);
+  res.json({
+    token: signed.token,
+    expiresAt: signed.expiresAt,
+    signingConfigured: signed.signingConfigured,
+    claims,
+  });
+});
+
+// Server-to-server: verify an incoming axc1.* audience token signature & expiry
+app.post('/api/v1/audience/context/verify', (req: Request, res: Response) => {
+  const keyRec = authenticateApiKeyRequest(req, res, ['ad_context:read', 'audience:read']);
+  if (!keyRec) return;
+
+  const schema = z.object({ token: z.string().min(10).max(8192) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'token is required' });
+    return;
+  }
+
+  const result = verifyAudienceContextToken(parsed.data.token);
+  saveDatabase(db);
+  if (!result.valid) {
+    res.status(401).json({ valid: false, reason: result.reason });
+    return;
+  }
+  res.json({ valid: true, claims: result.claims });
+});
+
+// Server-to-server: evaluate advertiser age/geo/consent criteria for one or many ad candidates
+app.post('/api/v1/audience/evaluate-ad', (req: Request, res: Response) => {
+  const keyRec = authenticateApiKeyRequest(req, res, ['ad_context:read', 'audience:read']);
+  if (!keyRec) return;
+
+  const schema = z.object({
+    audienceToken: z.string().max(8192).optional(),
+    userId: z.string().trim().max(120).optional(),
+    truemoiSub: z.string().trim().max(200).optional(),
+    ads: z.array(adEligibilityCriteriaSchema).min(1).max(100),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid evaluation payload' });
+    return;
+  }
+
+  let claims = null;
+  let tokenWarning: string | null = null;
+  if (parsed.data.audienceToken) {
+    const verified = verifyAudienceContextToken(parsed.data.audienceToken);
+    if (verified.valid) {
+      claims = verified.claims;
+    } else {
+      tokenWarning = verified.reason;
+    }
+  } else if (parsed.data.userId || parsed.data.truemoiSub) {
+    const user = db.users.find(
+      (u) =>
+        u.organizationId === keyRec.organizationId &&
+        u.accountStatus === 'active' &&
+        ((parsed.data.userId && u.id === parsed.data.userId) ||
+          (parsed.data.truemoiSub && u.truemoiSub === parsed.data.truemoiSub))
+    );
+    if (user) {
+      claims = buildAudienceContext(user, {
+        geoById: buildGeoLookupMap(),
+        matchedSegmentIds: getMatchedSegmentIdsForUser(user),
+      });
+    }
+  }
+
+  const decisions = parsed.data.ads.map((ad) =>
+    evaluateAdEligibility(claims, ad as AdEligibilityCriteria)
+  );
+  const eligibleIds = decisions
+    .filter((d) => d.eligible && d.id)
+    .sort((a, b) => b.relevanceScore - a.relevanceScore)
+    .map((d) => d.id as string);
+
+  saveDatabase(db);
+  res.json({
+    hasVerifiedContext: Boolean(claims),
+    tokenWarning,
+    ageBracket: claims?.ageBracket ?? 'unknown',
+    ageAssurance: claims?.ageAssurance ?? 'unverified',
+    consentMode: claims?.consentMode ?? 'contextual_only',
+    eligibleIds,
+    decisions,
+  });
+});
+
+// Server-to-server: k-anonymous age-band reach estimate for advertisers planning ads
+app.post('/api/v1/audience/age-reach', (req: Request, res: Response) => {
+  const keyRec = authenticateApiKeyRequest(req, res, ['ad_context:read', 'audience:read', 'segments:read']);
+  if (!keyRec) return;
+
+  const parsed = adEligibilityCriteriaSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid criteria' });
+    return;
+  }
+
+  const orgUsers = db.users.filter((u) => u.organizationId === keyRec.organizationId);
+  const minCohort = getCohortMinSize(keyRec.organizationId);
+  const result = estimateAgeCohortReach(orgUsers, parsed.data as AdEligibilityCriteria, minCohort, {
+    geoById: buildGeoLookupMap(),
+    segmentMatcher: getMatchedSegmentIdsForUser,
+  });
+  saveDatabase(db);
+  res.json(result);
+});
+
+// Server-to-server: close the feedback loop from Ad/Watch network back into audience intelligence
+app.post('/api/v1/ad-events/ingest', (req: Request, res: Response) => {
+  const keyRec = authenticateApiKeyRequest(req, res, ['events:write']);
+  if (!keyRec) return;
+
+  const schema = z.object({
+    eventType: z.enum(['ad_impression', 'ad_click', 'watch_complete', 'ad_conversion']),
+    userId: z.string().trim().max(120).optional(),
+    truemoiSub: z.string().trim().max(200).optional(),
+    creativeId: z.string().trim().min(1).max(120),
+    placementId: z.string().trim().max(120).optional(),
+    country: z.string().trim().max(4).optional(),
+    ageBracket: z.enum(AD_CONTEXT_AGE_BRACKETS).optional(),
+    ageAssurance: z.enum(['truemoi_verified', 'self_reported', 'unverified']).optional(),
+    revenueMinor: z.number().int().min(0).max(100_000_000).optional(),
+    currency: z.string().trim().max(6).optional(),
+    occurredAt: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid ad event payload' });
+    return;
+  }
+
+  const matchedUser = db.users.find(
+    (u) =>
+      u.organizationId === keyRec.organizationId &&
+      ((parsed.data.userId && u.id === parsed.data.userId) ||
+        (parsed.data.truemoiSub && u.truemoiSub === parsed.data.truemoiSub))
+  );
+  const mappedEventType =
+    parsed.data.eventType === 'ad_impression'
+      ? 'campaign_view'
+      : parsed.data.eventType === 'watch_complete'
+        ? 'session_active'
+        : 'campaign_entry';
+
+  const occurredAt = parsed.data.occurredAt || new Date().toISOString();
+  const evt = {
+    id: `evt_ad_${crypto.randomUUID().slice(0, 8)}`,
+    organizationId: keyRec.organizationId,
+    userId: matchedUser?.id || parsed.data.userId || 'network_anon',
+    eventType: mappedEventType as 'campaign_view' | 'session_active' | 'campaign_entry',
+    channel: 'partner' as const,
+    geoId: matchedUser?.cityId || parsed.data.country || 'unknown',
+    properties: {
+      networkEventType: parsed.data.eventType,
+      creativeId: parsed.data.creativeId,
+      placementId: parsed.data.placementId || '',
+      ageBracket: parsed.data.ageBracket || 'unknown',
+      ageAssurance: parsed.data.ageAssurance || 'unverified',
+      revenueMinor: parsed.data.revenueMinor ?? 0,
+      currency: (parsed.data.currency || 'USD').toUpperCase(),
+    },
+    occurredAt,
+  };
+  db.events.push(evt);
+  if (matchedUser) {
+    matchedUser.lastActiveAt = occurredAt;
+    if (parsed.data.eventType === 'watch_complete' || parsed.data.eventType === 'ad_click') {
+      matchedUser.engagementScore = Math.min(100, (matchedUser.engagementScore || 0) + 1);
+      matchedUser.engagementFrequency = (matchedUser.engagementFrequency || 0) + 1;
+    }
+  }
+  saveDatabase(db);
+  res.status(202).json({ accepted: true, eventId: evt.id, matchedMember: Boolean(matchedUser) });
 });
 
 // =========================================================================
@@ -4778,15 +5284,42 @@ app.post('/api/webhooks/truemoi', async (req: Request & { rawBody?: string }, re
         user.truemoiLastWebhookEvent = event.type;
         user.truemoiLastSyncedAt = now;
         if (event.type === 'verification.completed' || event.type === 'verification_submission.approved') {
-          user.truemoiVerificationStatus = 'verified';
-          user.verificationStatus = 'fully_verified';
-          user.verificationScore = Math.max(user.verificationScore, 95);
-          user.truemoiRequiresReverification = false;
-          user.truemoiInGracePeriod = false;
-          user.truemoiGraceUntil = null;
-          if (typeof event.payload?.achievedTier === 'number') {
-            user.truemoiVerificationTier = event.payload.achievedTier;
-            user.truemoiEffectiveTier = event.payload.achievedTier;
+          const decision = typeof event.payload?.decision === 'string'
+            ? event.payload.decision.trim().toLowerCase()
+            : '';
+          const isRejected =
+            event.type === 'verification.completed' &&
+            (decision === 'rejected' || decision === 'failed' || decision === 'denied');
+          if (isRejected) {
+            user.truemoiVerificationStatus = 'failed';
+            user.verificationStatus = 'unverified';
+            user.verificationScore = Math.min(user.verificationScore, 20);
+            user.truemoiRequiresReverification = true;
+            user.truemoiInGracePeriod = false;
+            user.truemoiGraceUntil = null;
+          } else {
+            user.truemoiVerificationStatus = 'verified';
+            user.verificationStatus = 'fully_verified';
+            user.verificationScore = Math.max(user.verificationScore, 95);
+            user.truemoiRequiresReverification = false;
+            user.truemoiInGracePeriod = false;
+            user.truemoiGraceUntil = null;
+            if (typeof event.payload?.achievedTier === 'number') {
+              user.truemoiVerificationTier = event.payload.achievedTier;
+              user.truemoiEffectiveTier = event.payload.achievedTier;
+            }
+            if (typeof event.payload?.country === 'string' && /^[A-Za-z]{2}$/.test(event.payload.country.trim())) {
+              user.truemoiCountryVerified = true;
+              user.truemoiVerifiedCountry = event.payload.country.trim().toUpperCase();
+            }
+            if (typeof event.payload?.age_over_18 === 'boolean') {
+              user.truemoiAgeVerified = true;
+              user.truemoiAgeOver18 = event.payload.age_over_18;
+            }
+            if (typeof event.payload?.age_over_21 === 'boolean') {
+              user.truemoiAgeVerified = true;
+              user.truemoiAgeOver21 = event.payload.age_over_21;
+            }
           }
         } else if (event.type === 'verification.failed' || event.type === 'verification_submission.rejected') {
           user.truemoiVerificationStatus = 'failed';
@@ -5938,13 +6471,16 @@ async function startServer() {
     const distDir = path.resolve('./dist');
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir));
+      app.use('/api', (_req, res) => {
+        res.status(404).json({ error: 'API endpoint not found' });
+      });
       app.get('/{*splat}', (_req, res) => {
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }
   }
   // Automatically draw & credit winners whenever a funded pool reaches its closing time or max entries
-  setInterval(() => {
+  const settlementTimer = setInterval(() => {
     const nowMs = Date.now();
     for (const c of db.campaigns) {
       if (c.status !== 'active' || c.settledAt || c.autoSettleOnEnd === false) continue;
@@ -5958,10 +6494,34 @@ async function startServer() {
       }
     }
   }, 30_000);
+  settlementTimer.unref?.();
 
-  app.listen(PORT, '0.0.0.0', () => {
+  if (isProd) {
+    if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 16) {
+      console.warn('[SECURITY] SESSION_SECRET is missing or short (<16 chars); using ephemeral key (sessions reset on restart).');
+    }
+    if (!process.env.AUDIENCE_CONTEXT_SECRET || process.env.AUDIENCE_CONTEXT_SECRET.length < 16) {
+      console.warn('[CONFIG] AUDIENCE_CONTEXT_SECRET is missing or short (<16 chars); axc1 audience tokens use an ephemeral key.');
+    }
+  }
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Argxi Audience server listening on http://localhost:${PORT}`);
   });
+
+  const shutdown = (signal: string) => {
+    console.info(`Received ${signal}; shutting down gracefully.`);
+    clearInterval(settlementTimer);
+    try {
+      saveDatabase(db);
+    } catch {
+      // ignore flush error on shutdown
+    }
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref?.();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer();
